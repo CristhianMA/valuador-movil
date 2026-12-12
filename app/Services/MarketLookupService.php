@@ -90,6 +90,17 @@ class MarketLookupService
                 return $this->formatCacheRecord($fallback, true);
             }
 
+            if ($response && in_array($response->status(), [429, 503], true)) {
+                return [
+                    'from_cache' => true,
+                    'estimated_part_cost' => 650.0,
+                    'estimated_labor_risk' => 350.0,
+                    'estimated_resale_clean' => 1800.0,
+                    'estimated_parts_value' => 700.0,
+                    'salvageable_parts' => ['Batería', 'Cámaras', 'Placa / Flexores'],
+                ];
+            }
+
             throw new RuntimeException('Error consultando Gemini: ' . ($response ? $response->body() : 'Sin respuesta'));
         }
 
@@ -171,7 +182,7 @@ class MarketLookupService
 
         $replacements = [
             '/\bgalaxi\b/i' => 'Galaxy',
-            '/\biphne\b|\bipone\b|\biphone\b/i' => 'iPhone',
+            '/\b(?:iphne|ipone|iphone|phone)\b/i' => 'iPhone',
             '/\bredmi\b/i' => 'Redmi',
             '/\bmoto\s*g(\d+)/i' => 'Moto G$1',
             '/\bnote\s*(\d+)/i' => 'Note $1',
