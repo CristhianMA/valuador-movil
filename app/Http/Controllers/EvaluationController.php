@@ -101,4 +101,19 @@ class EvaluationController extends Controller
 
         return response()->json($evaluation, 201);
     }
+
+    public function destroy(Evaluation $evaluation): JsonResponse
+    {
+        $evaluation->delete();
+
+        return response()->json([
+            'deleted' => true,
+            'kpis' => [
+                'total_evaluated' => Evaluation::count(),
+                'viable_count' => Evaluation::whereIn('verdict', ['COMPRAR_Y_REPARAR', 'COMPRAR_PARA_PIEZAS'])->count(),
+                'avg_margin_pct' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->avg('projected_margin_pct'), 1),
+                'potential_profit_sum' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->sum('projected_net_profit'), 2),
+            ],
+        ]);
+    }
 }

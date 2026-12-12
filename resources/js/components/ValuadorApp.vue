@@ -19,6 +19,7 @@ const kpis = ref({
 });
 const currentResult = ref(null);
 const loading = ref(false);
+const deletingId = ref(null);
 const errorMsg = ref('');
 
 const formatMxn = (val) =>
@@ -27,6 +28,31 @@ const formatMxn = (val) =>
     currency: 'MXN',
     maximumFractionDigits: 0,
   }).format(Number(val || 0));
+
+const lockBadge = (lockStatus) => {
+  switch (String(lockStatus || 'libre')) {
+    case 'operador':
+      return {
+        label: 'Operador',
+        class: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+      };
+    case 'cuenta_google_icloud':
+      return {
+        label: 'Cuenta',
+        class: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+      };
+    case 'reporte_imei':
+      return {
+        label: 'Reporte IMEI',
+        class: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+      };
+    default:
+      return {
+        label: 'Libre',
+        class: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+      };
+  }
+};
 
 const verdictBadgeClass = (verdict) => {
   const v = String(verdict || '').toUpperCase();
@@ -49,7 +75,10 @@ const fetchEvaluations = async () => {
     const data = await res.json();
     evaluations.value = data.evaluations || [];
     if (data.kpis) kpis.value = data.kpis;
-    if (!currentResult.value && evaluations.value.length > 0) {
+    if (currentResult.value) {
+      const updatedSelected = evaluations.value.find((e) => e.id === currentResult.value.id);
+      currentResult.value = updatedSelected || evaluations.value[0] || null;
+    } else if (evaluations.value.length > 0) {
       currentResult.value = evaluations.value[0];
     }
   }
@@ -81,6 +110,32 @@ const submitEvaluation = async () => {
     errorMsg.value = 'No se pudo conectar con la API.';
   } finally {
     loading.value = false;
+  }
+};
+
+const deleteEvaluation = async (item) => {
+  if (!item?.id || deletingId.value) return;
+  errorMsg.value = '';
+  deletingId.value = item.id;
+  try {
+    const res = await fetch(`/api/evaluations/${item.id}`, {
+      method: 'DELETE',
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) {
+      errorMsg.value = 'No se pudo eliminar la evaluación.';
+      return;
+    }
+    if (currentResult.value?.id === item.id) {
+      currentResult.value = null;
+    }
+    await fetchEvaluations();
+  } catch {
+    errorMsg.value = 'Error de red al eliminar la evaluación.';
+  } finally {
+    deletingId.value = null;
   }
 };
 
@@ -188,10 +243,18 @@ onMounted(fetchEvaluations);
           <div v-if="currentResult" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <span class="text-xs uppercase tracking-wider text-slate-400">
-                  {{ currentResult.brand }} {{ currentResult.model }} · Pedido {{ formatMxn(currentResult.asking_price) }}
-                </span>
-                <h3 class="text-xl font-bold">{{ currentResult.verdict }}</h3>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-xs uppercase tracking-wider text-slate-400">
+                    {{ currentResult.brand }} {{ currentResult.model }} · Pedido {{ formatMxn(currentResult.asking_price) }}
+                  </span>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[11px] font-medium border"
+                    :class="lockBadge(currentResult.lock_status).class"
+                  >
+                    {{ lockBadge(currentResult.lock_status).label }}
+                  </span>
+                </div>
+                <h3 class="text-xl font-bold mt-0.5">{{ currentResult.verdict }}</h3>
               </div>
               <span
                 class="px-3 py-1 rounded-full text-xs font-semibold border"
@@ -254,6 +317,7 @@ onMounted(fetchEvaluations);
                     <th class="py-2 px-3">Pedido</th>
                     <th class="py-2 px-3">Oferta máx.</th>
                     <th class="py-2 px-3">Veredicto</th>
+                    <th class="py-2 pl-2 text-right">Acción</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-800/70">
@@ -265,7 +329,15 @@ onMounted(fetchEvaluations);
                     :class="currentResult?.id === item.id ? 'bg-slate-800/70' : ''"
                   >
                     <td class="py-2.5 pr-3 font-medium">
-                      {{ item.brand }} {{ item.model }}
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span>{{ item.brand }} {{ item.model }}</span>
+                        <span
+                          class="px-1.5 py-0.5 rounded-full text-[10px] font-medium border"
+                          :class="lockBadge(item.lock_status).class"
+                        >
+                          {{ lockBadge(item.lock_status).label }}
+                        </span>
+                      </div>
                       <span class="block text-xs text-slate-400 truncate max-w-[220px]">{{ item.damage_description }}</span>
                     </td>
                     <td class="py-2.5 px-3">{{ formatMxn(item.asking_price) }}</td>
@@ -278,9 +350,20 @@ onMounted(fetchEvaluations);
                         {{ item.verdict }}
                       </span>
                     </td>
+                    <td class="py-2.5 pl-2 text-right">
+                      <button
+                        type="button"
+                        @click.stop="deleteEvaluation(item)"
+                        :disabled="deletingId === item.id"
+                        class="px-2 py-1 rounded-md text-xs text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 disabled:opacity-40 transition cursor-pointer"
+                        title="Eliminar evaluación"
+                      >
+                        {{ deletingId === item.id ? '...' : 'Eliminar' }}
+                      </button>
+                    </td>
                   </tr>
                   <tr v-if="!evaluations.length">
-                    <td colspan="4" class="py-4 text-center text-slate-500">Aún no hay evaluaciones registradas.</td>
+                    <td colspan="5" class="py-4 text-center text-slate-500">Aún no hay evaluaciones registradas.</td>
                   </tr>
                 </tbody>
               </table>
