@@ -41,6 +41,9 @@ class EvaluationController extends Controller
         $numbers = $calculator->calculate($validated, $market);
 
         $verdict = $numbers['preliminary_verdict'];
+        $mode = $numbers['mode'] ?? 'DESCARTAR';
+        $isHardLock = in_array($validated['lock_status'], ['cuenta_google_icloud', 'reporte_imei'], true);
+
         $riskLevel = match ($validated['lock_status']) {
             'reporte_imei', 'cuenta_google_icloud' => 'ALTO',
             'operador' => 'MEDIO',
@@ -50,16 +53,30 @@ class EvaluationController extends Controller
         $summary = match ($verdict) {
             'COMPRAR_Y_REPARAR' => 'Viable para reparar y revender manteniendo el margen objetivo tras descontar refacción y mano de obra.',
             'COMPRAR_PARA_PIEZAS' => 'Conviene más enfocarlo a recuperación de refacciones aprovechables que a reparación completa.',
-            default => 'El precio pedido supera el tope rentable o deja margen insuficiente frente al riesgo estimado.',
+            default => $isHardLock
+                ? 'El precio pedido supera el tope rentable para piezas considerando el bloqueo y el riesgo estimado.'
+                : 'El precio pedido supera el tope rentable o deja margen insuficiente frente al riesgo estimado.',
         };
 
-        $negotiationTip = sprintf(
-            'Ofrece como máximo $%s MXN considerando refacción estimada de $%s MXN y margen operativo.',
-            number_format($numbers['max_recommended_offer'], 0),
-            number_format($market['estimated_part_cost'], 0)
-        );
+        $maxOfferFormatted = number_format((float) $numbers['max_recommended_offer'], 0);
+        $partCostFormatted = number_format((float) $market['estimated_part_cost'], 0);
+        $partsValueFormatted = number_format((float) $market['estimated_parts_value'], 0);
 
-        $resaleShown = in_array($validated['lock_status'], ['cuenta_google_icloud', 'reporte_imei'], true)
+        if ($isHardLock || $mode === 'PIEZAS') {
+            $negotiationTip = sprintf(
+                'Ofrece como máximo $%s MXN considerando valor estimado de piezas de $%s MXN y margen operativo.',
+                $maxOfferFormatted,
+                $partsValueFormatted
+            );
+        } else {
+            $negotiationTip = sprintf(
+                'Ofrece como máximo $%s MXN considerando refacción estimada de $%s MXN y margen operativo.',
+                $maxOfferFormatted,
+                $partCostFormatted
+            );
+        }
+
+        $resaleShown = $isHardLock
             ? 0.0
             : $numbers['adjusted_resale_price'];
 
