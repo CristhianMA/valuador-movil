@@ -11,10 +11,10 @@ class MarketLookupService
 {
     public function getPrices(array $input): array
     {
-        $brand = trim($input['brand']);
-        $model = trim($input['model']);
-        $storage = trim($input['storage'] ?? '');
-        $damage = trim($input['damage_description']);
+        $brand = $this->normalizeBrand((string) $input['brand']);
+        $model = $this->normalizeModel((string) $input['model']);
+        $storage = $this->normalizeStorage((string) ($input['storage'] ?? ''));
+        $damage = $this->cleanSpaces((string) $input['damage_description']);
 
         $damageSignature = Str::lower(Str::limit($damage, 80, ''));
         $cacheKey = hash('sha256', Str::lower("{$brand}|{$model}|{$storage}|{$damageSignature}"));
@@ -24,17 +24,10 @@ class MarketLookupService
             ->first();
 
         if ($cached) {
-            return [
-                'from_cache' => true,
-                'estimated_part_cost' => (float) $cached->estimated_part_cost,
-                'estimated_labor_risk' => (float) $cached->estimated_labor_risk,
-                'estimated_resale_clean' => (float) $cached->estimated_resale_clean,
-                'estimated_parts_value' => (float) $cached->estimated_parts_value,
-                'salvageable_parts' => $cached->salvageable_parts ?? [],
-            ];
+            return $this->formatCacheRecord($cached, true);
         }
 
-        $apiKey = env('GEMINI_API_KEY');
+        $apiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
         if (!$apiKey) {
             throw new RuntimeException('Falta GEMINI_API_KEY en el archivo .env');
         }
@@ -55,22 +48,49 @@ class MarketLookupService
             $damage
         );
 
-        $response = Http::timeout(45)
-            ->post("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={$apiKey}", [
-                'contents' => [
-                    [
-                        'role' => 'user',
-                        'parts' => [['text' => $prompt]],
-                    ],
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={$apiKey}";
+        $payload = [
+            'contents' => [
+                [
+                    'role' => 'user',
+                    'parts' => [['text' => $prompt]],
                 ],
-                'generationConfig' => [
-                    'temperature' => 0.2,
-                    'responseMimeType' => 'application/json',
-                ],
-            ]);
+            ],
+            'generationConfig' => [
+                'temperature' => 0.2,
+                'responseMimeType' => 'application/json',
+            ],
+        ];
 
-        if ($response->failed()) {
-            throw new RuntimeException('Error consultando Gemini: ' . $response->body());
+        $response = null;
+        $maxAttempts = 3;
+
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $response = Http::timeout(45)->post($url, $payload);
+
+            if ($response->successful()) {
+                break;
+            }
+
+            if (in_array($response->status(), [429, 503], true) && $attempt < $maxAttempts) {
+                usleep($attempt * 600000);
+                continue;
+            }
+
+            break;
+        }
+
+        if (!$response || $response->failed()) {
+            $fallback = PartPriceCache::whereRaw('LOWER(brand) = ?', [Str::lower($brand)])
+                ->whereRaw('LOWER(model) = ?', [Str::lower($model)])
+                ->latest('updated_at')
+                ->first();
+
+            if ($fallback) {
+                return $this->formatCacheRecord($fallback, true);
+            }
+
+            throw new RuntimeException('Error consultando Gemini: ' . ($response ? $response->body() : 'Sin respuesta'));
         }
 
         $rawText = $response->json('candidates.0.content.parts.0.text', '{}');
@@ -96,13 +116,99 @@ class MarketLookupService
             ]
         );
 
+        return $this->formatCacheRecord($record, false);
+    }
+
+    private function formatCacheRecord(PartPriceCache $record, bool $fromCache): array
+    {
         return [
-            'from_cache' => false,
+            'from_cache' => $fromCache,
             'estimated_part_cost' => (float) $record->estimated_part_cost,
             'estimated_labor_risk' => (float) $record->estimated_labor_risk,
             'estimated_resale_clean' => (float) $record->estimated_resale_clean,
             'estimated_parts_value' => (float) $record->estimated_parts_value,
             'salvageable_parts' => $record->salvageable_parts ?? [],
         ];
+    }
+
+    private function normalizeBrand(string $brand): string
+    {
+        $clean = Str::lower($this->cleanSpaces($brand));
+
+        $aliases = [
+            'xiamo' => 'Xiaomi',
+            'xaomi' => 'Xiaomi',
+            'xiaom' => 'Xiaomi',
+            'xiaomi' => 'Xiaomi',
+            'redmi' => 'Xiaomi',
+            'poco' => 'Xiaomi',
+            'samsumg' => 'Samsung',
+            'samsug' => 'Samsung',
+            'samsung' => 'Samsung',
+            'motorla' => 'Motorola',
+            'motrola' => 'Motorola',
+            'motorola' => 'Motorola',
+            'moto' => 'Motorola',
+            'aple' => 'Apple',
+            'apple' => 'Apple',
+            'iphone' => 'Apple',
+            'hawuei' => 'Huawei',
+            'huwei' => 'Huawei',
+            'huawei' => 'Huawei',
+            'honor' => 'Honor',
+            'oppo' => 'OPPO',
+            'realme' => 'Realme',
+            'zte' => 'ZTE',
+            'lg' => 'LG',
+        ];
+
+        return $aliases[$clean] ?? Str::title($clean);
+    }
+
+    private function normalizeModel(string $model): string
+    {
+        $clean = $this->cleanSpaces($model);
+
+        $replacements = [
+            '/\bgalaxi\b/i' => 'Galaxy',
+            '/\biphne\b|\bipone\b|\biphone\b/i' => 'iPhone',
+            '/\bredmi\b/i' => 'Redmi',
+            '/\bmoto\s*g(\d+)/i' => 'Moto G$1',
+            '/\bnote\s*(\d+)/i' => 'Note $1',
+            '/\b5g\b/i' => '5G',
+            '/\b4g\b/i' => '4G',
+            '/\bpro\b/i' => 'Pro',
+            '/\bplus\b/i' => 'Plus',
+            '/\bultra\b/i' => 'Ultra',
+            '/\blite\b/i' => 'Lite',
+        ];
+
+        $normalized = preg_replace(array_keys($replacements), array_values($replacements), $clean);
+        $titled = Str::title($normalized ?? $clean);
+
+        return str_replace(['Iphone', '5g', '4g', 'Se'], ['iPhone', '5G', '4G', 'SE'], $titled);
+    }
+
+    private function normalizeStorage(string $storage): string
+    {
+        $clean = Str::upper($this->cleanSpaces($storage));
+        if ($clean === '') {
+            return '';
+        }
+
+        if (preg_match('/^(\d+)\s*(GB|TB)$/i', $clean, $matches)) {
+            return $matches[1] . ' ' . Str::upper($matches[2]);
+        }
+
+        if (preg_match('/^(\d+)$/', $clean, $matches)) {
+            return $matches[1] . ' GB';
+        }
+
+        return $clean;
+    }
+
+    private function cleanSpaces(string $value): string
+    {
+        return trim((string) preg_replace('/\s+/', ' ', $value));
     }
 }
