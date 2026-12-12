@@ -70,9 +70,23 @@ const selectEvaluation = (item) => {
   currentResult.value = item;
 };
 
+const buildVendorMessage = (item) => {
+  const device = `${item.brand} ${item.model}`.trim();
+  const offer = `${formatMxn(item.max_recommended_offer)} MXN`;
+  const status = String(item.lock_status || 'libre');
+
+  if (status === 'cuenta_google_icloud' || status === 'reporte_imei') {
+    return `Hola, ¿qué tal? Por el ${device} tal como está (con detalle de ${lockBadge(status).label.toLowerCase()}) te puedo ofrecer hasta ${offer} para piezas. ¿Te animas?`;
+  }
+  if (status === 'operador') {
+    return `Hola, ¿qué tal? Considerando que el ${device} tiene bloqueo de operador y el detalle reportado, te puedo ofrecer hasta ${offer}. ¿Te interesa?`;
+  }
+  return `Hola, ¿qué tal? Por el ${device} con el detalle que comentas, lo máximo que puedo ofrecerte es ${offer}. ¿Te late?`;
+};
+
 const copyMaxOffer = async (item) => {
   if (!item) return;
-  const text = `${item.brand} ${item.model} (${lockBadge(item.lock_status).label}) — Oferta máx.: ${formatMxn(item.max_recommended_offer)} MXN`;
+  const text = buildVendorMessage(item);
   try {
     await navigator.clipboard.writeText(text);
     copiedId.value = item.id;
@@ -289,7 +303,7 @@ onMounted(fetchEvaluations);
                   type="button"
                   @click="copyMaxOffer(currentResult)"
                   class="px-2 py-1 rounded text-[11px] bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition cursor-pointer"
-                  title="Copiar oferta máxima"
+                  title="Copiar mensaje de oferta"
                 >
                   {{ copiedId === currentResult.id ? 'Copiado' : 'Copiar' }}
                 </button>

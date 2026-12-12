@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\PartPriceCache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class MarketLookupService
@@ -16,6 +17,8 @@ class MarketLookupService
         $storage = $this->normalizeStorage((string) ($input['storage'] ?? ''));
         $damage = $this->cleanSpaces((string) $input['damage_description']);
 
+        $this->assertBrandModelMatch($brand, $model);
+
         $damageSignature = Str::lower(Str::limit($damage, 80, ''));
         $cacheKey = hash('sha256', Str::lower("{$brand}|{$model}|{$storage}|{$damageSignature}"));
 
@@ -24,7 +27,7 @@ class MarketLookupService
             ->first();
 
         if ($cached) {
-            return $this->formatCacheRecord($cached, true);
+            return $this->formatCacheRecord($cached, true, $brand, $model, $storage);
         }
 
         $apiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
@@ -87,12 +90,15 @@ class MarketLookupService
                 ->first();
 
             if ($fallback) {
-                return $this->formatCacheRecord($fallback, true);
+                return $this->formatCacheRecord($fallback, true, $brand, $model, $storage);
             }
 
             if ($response && in_array($response->status(), [429, 503], true)) {
                 return [
                     'from_cache' => true,
+                    'normalized_brand' => $brand,
+                    'normalized_model' => $model,
+                    'normalized_storage' => $storage,
                     'estimated_part_cost' => 650.0,
                     'estimated_labor_risk' => 350.0,
                     'estimated_resale_clean' => 1800.0,
@@ -127,13 +133,50 @@ class MarketLookupService
             ]
         );
 
-        return $this->formatCacheRecord($record, false);
+        return $this->formatCacheRecord($record, false, $brand, $model, $storage);
     }
 
-    private function formatCacheRecord(PartPriceCache $record, bool $fromCache): array
+    private function assertBrandModelMatch(string $brand, string $model): void
     {
+        $rules = [
+            '/\b(?:redmi|poco|mi\s*\d+)\b/i' => 'Xiaomi',
+            '/\bgalaxy\b/i' => 'Samsung',
+            '/\bmoto\b/i' => 'Motorola',
+            '/\biphone\b/i' => 'Apple',
+        ];
+
+        foreach ($rules as $pattern => $expectedBrand) {
+            if (preg_match($pattern, $model) && Str::lower($brand) !== Str::lower($expectedBrand)) {
+                throw ValidationException::withMessages([
+                    'model' => "El modelo \"{$model}\" pertenece a {$expectedBrand}, no a {$brand}. Verifica la marca o el modelo.",
+                ]);
+            }
+        }
+
+        $otherBrands = ['samsung', 'motorola', 'xiaomi', 'apple', 'huawei', 'honor', 'oppo', 'realme', 'zte', 'lg'];
+        $brandLower = Str::lower($brand);
+
+        foreach ($otherBrands as $knownBrand) {
+            if ($knownBrand !== $brandLower && preg_match('/\b' . preg_quote($knownBrand, '/') . '\b/i', $model)) {
+                throw ValidationException::withMessages([
+                    'model' => "El modelo \"{$model}\" parece corresponder a otra marca y no coincide con {$brand}.",
+                ]);
+            }
+        }
+    }
+
+    private function formatCacheRecord(
+        PartPriceCache $record,
+        bool $fromCache,
+        string $brand,
+        string $model,
+        string $storage
+    ): array {
         return [
             'from_cache' => $fromCache,
+            'normalized_brand' => $brand,
+            'normalized_model' => $model,
+            'normalized_storage' => $storage,
             'estimated_part_cost' => (float) $record->estimated_part_cost,
             'estimated_labor_risk' => (float) $record->estimated_labor_risk,
             'estimated_resale_clean' => (float) $record->estimated_resale_clean,
