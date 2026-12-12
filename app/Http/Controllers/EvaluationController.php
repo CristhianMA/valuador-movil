@@ -82,6 +82,9 @@ class EvaluationController extends Controller
 
         $evaluation = Evaluation::create([
             ...$validated,
+            'brand' => $market['normalized_brand'] ?? $validated['brand'],
+            'model' => $market['normalized_model'] ?? $validated['model'],
+            'storage' => $market['normalized_storage'] ?? $validated['storage'],
             'estimated_part_cost' => $market['estimated_part_cost'],
             'estimated_labor_risk' => $market['estimated_labor_risk'],
             'estimated_resale_price' => $resaleShown,
