@@ -1,0 +1,293 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue';
+
+const form = reactive({
+  brand: 'Samsung',
+  model: 'Galaxy A16 5G',
+  storage: '128 GB',
+  damage_description: '',
+  lock_status: 'libre',
+  asking_price: '',
+});
+
+const evaluations = ref([]);
+const kpis = ref({
+  total_evaluated: 0,
+  viable_count: 0,
+  avg_margin_pct: 0,
+  potential_profit_sum: 0,
+});
+const currentResult = ref(null);
+const loading = ref(false);
+const errorMsg = ref('');
+
+const formatMxn = (val) =>
+  new Intl.NumberFormat('es-MX', {
+    style: 'currency',
+    currency: 'MXN',
+    maximumFractionDigits: 0,
+  }).format(Number(val || 0));
+
+const verdictBadgeClass = (verdict) => {
+  const v = String(verdict || '').toUpperCase();
+  if (v.includes('VIABLE') || v.includes('COMPRAR')) {
+    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+  }
+  if (v.includes('NEGOCIAR') || v.includes('PARTES')) {
+    return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+  }
+  return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+};
+
+const selectEvaluation = (item) => {
+  currentResult.value = item;
+};
+
+const fetchEvaluations = async () => {
+  const res = await fetch('/api/evaluations');
+  if (res.ok) {
+    const data = await res.json();
+    evaluations.value = data.evaluations || [];
+    if (data.kpis) kpis.value = data.kpis;
+    if (!currentResult.value && evaluations.value.length > 0) {
+      currentResult.value = evaluations.value[0];
+    }
+  }
+};
+
+const submitEvaluation = async () => {
+  errorMsg.value = '';
+  loading.value = true;
+  try {
+    const res = await fetch('/api/evaluations', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        ...form,
+        asking_price: Number(form.asking_price),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      errorMsg.value = data.message || 'Revisa los campos del formulario.';
+      return;
+    }
+    currentResult.value = data;
+    await fetchEvaluations();
+  } catch {
+    errorMsg.value = 'No se pudo conectar con la API.';
+  } finally {
+    loading.value = false;
+  }
+};
+
+onMounted(fetchEvaluations);
+</script>
+
+<template>
+  <div class="min-h-screen bg-slate-950 text-slate-100 p-6">
+    <div class="max-w-6xl mx-auto space-y-6">
+      <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div>
+          <h1 class="text-2xl font-bold tracking-tight">Valuador Móvil MX</h1>
+          <p class="text-sm text-slate-400">Viabilidad de compra, refacción y reventa en pesos mexicanos</p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-right">
+          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+            <div class="text-xs text-slate-400">Evaluados</div>
+            <div class="text-lg font-semibold">{{ kpis.total_evaluated }}</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+            <div class="text-xs text-slate-400">Viables</div>
+            <div class="text-lg font-semibold text-emerald-400">{{ kpis.viable_count }}</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+            <div class="text-xs text-slate-400">Margen prom.</div>
+            <div class="text-lg font-semibold">{{ kpis.avg_margin_pct }}%</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+            <div class="text-xs text-slate-400">Utilidad est.</div>
+            <div class="text-lg font-semibold text-sky-400">{{ formatMxn(kpis.potential_profit_sum) }}</div>
+          </div>
+        </div>
+      </header>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <form
+          @submit.prevent="submitEvaluation"
+          class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 self-start"
+        >
+          <h2 class="text-lg font-semibold">Nueva evaluación</h2>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Marca</label>
+              <input v-model="form.brand" required class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Modelo</label>
+              <input v-model="form.model" required class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Almacenamiento</label>
+              <input v-model="form.storage" placeholder="128 GB" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Estado / Bloqueo</label>
+              <select v-model="form.lock_status" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm">
+                <option value="libre">Libre</option>
+                <option value="operador">Bloqueo de operador</option>
+                <option value="cuenta_google_icloud">Cuenta Google / iCloud</option>
+                <option value="reporte_imei">Reporte IMEI</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Precio pedido (MXN)</label>
+            <input
+              v-model="form.asking_price"
+              type="number"
+              min="0"
+              step="any"
+              required
+              placeholder="1500"
+              class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Daño / Estado físico</label>
+            <textarea
+              v-model="form.damage_description"
+              rows="3"
+              required
+              placeholder="Ej. Pantalla estrellada pero da imagen y táctil, tapa raspada..."
+              class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+            ></textarea>
+          </div>
+
+          <p v-if="errorMsg" class="text-sm text-rose-400">{{ errorMsg }}</p>
+
+          <button
+            type="submit"
+            :disabled="loading"
+            class="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 py-2.5 font-medium text-sm transition cursor-pointer"
+          >
+            {{ loading ? 'Evaluando...' : 'Calcular viabilidad' }}
+          </button>
+        </form>
+
+        <div class="lg:col-span-7 space-y-5">
+          <div v-if="currentResult" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span class="text-xs uppercase tracking-wider text-slate-400">
+                  {{ currentResult.brand }} {{ currentResult.model }} · Pedido {{ formatMxn(currentResult.asking_price) }}
+                </span>
+                <h3 class="text-xl font-bold">{{ currentResult.verdict }}</h3>
+              </div>
+              <span
+                class="px-3 py-1 rounded-full text-xs font-semibold border"
+                :class="verdictBadgeClass(currentResult.verdict)"
+              >
+                Riesgo: {{ currentResult.risk_level }}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                <div class="text-xs text-slate-400">Oferta máx.</div>
+                <div class="text-base font-bold text-emerald-400">{{ formatMxn(currentResult.max_recommended_offer) }}</div>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                <div class="text-xs text-slate-400">Refacción est.</div>
+                <div class="text-base font-semibold">{{ formatMxn(currentResult.estimated_part_cost) }}</div>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                <div class="text-xs text-slate-400">Reventa est.</div>
+                <div class="text-base font-semibold">{{ formatMxn(currentResult.estimated_resale_price) }}</div>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                <div class="text-xs text-slate-400">Utilidad / Margen</div>
+                <div class="text-base font-semibold">
+                  {{ formatMxn(currentResult.projected_net_profit) }} ({{ currentResult.projected_margin_pct }}%)
+                </div>
+              </div>
+            </div>
+
+            <div class="text-sm space-y-1.5 text-slate-300">
+              <p><strong class="text-slate-100">Resumen:</strong> {{ currentResult.agent_analysis?.executive_summary }}</p>
+              <p><strong class="text-slate-100">Negociación:</strong> {{ currentResult.agent_analysis?.negotiation_tip }}</p>
+            </div>
+
+            <div v-if="currentResult.agent_analysis?.salvageable_parts?.length" class="pt-1">
+              <div class="text-xs text-slate-400 mb-1.5">Piezas aprovechables</div>
+              <div class="flex flex-wrap gap-1.5">
+                <span
+                  v-for="(part, idx) in currentResult.agent_analysis.salvageable_parts"
+                  :key="idx"
+                  class="px-2.5 py-1 rounded-md text-xs bg-slate-950 border border-slate-800 text-slate-300"
+                >
+                  {{ part }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-base font-semibold">Evaluaciones recientes</h2>
+              <span class="text-xs text-slate-400">Clic en una fila para ver detalle</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm text-left">
+                <thead class="text-xs text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th class="py-2 pr-3">Equipo</th>
+                    <th class="py-2 px-3">Pedido</th>
+                    <th class="py-2 px-3">Oferta máx.</th>
+                    <th class="py-2 px-3">Veredicto</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                  <tr
+                    v-for="item in evaluations"
+                    :key="item.id"
+                    @click="selectEvaluation(item)"
+                    class="cursor-pointer transition hover:bg-slate-800/50"
+                    :class="currentResult?.id === item.id ? 'bg-slate-800/70' : ''"
+                  >
+                    <td class="py-2.5 pr-3 font-medium">
+                      {{ item.brand }} {{ item.model }}
+                      <span class="block text-xs text-slate-400 truncate max-w-[220px]">{{ item.damage_description }}</span>
+                    </td>
+                    <td class="py-2.5 px-3">{{ formatMxn(item.asking_price) }}</td>
+                    <td class="py-2.5 px-3 text-emerald-400 font-medium">{{ formatMxn(item.max_recommended_offer) }}</td>
+                    <td class="py-2.5 px-3">
+                      <span
+                        class="px-2 py-0.5 rounded-full text-xs font-semibold border"
+                        :class="verdictBadgeClass(item.verdict)"
+                      >
+                        {{ item.verdict }}
+                      </span>
+                    </td>
+                  </tr>
+                  <tr v-if="!evaluations.length">
+                    <td colspan="4" class="py-4 text-center text-slate-500">Aún no hay evaluaciones registradas.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
