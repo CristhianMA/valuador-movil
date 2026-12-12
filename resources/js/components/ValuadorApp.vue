@@ -20,6 +20,7 @@ const kpis = ref({
 const currentResult = ref(null);
 const loading = ref(false);
 const deletingId = ref(null);
+const copiedId = ref(null);
 const errorMsg = ref('');
 
 const formatMxn = (val) =>
@@ -67,6 +68,20 @@ const verdictBadgeClass = (verdict) => {
 
 const selectEvaluation = (item) => {
   currentResult.value = item;
+};
+
+const copyMaxOffer = async (item) => {
+  if (!item) return;
+  const text = `${item.brand} ${item.model} (${lockBadge(item.lock_status).label}) — Oferta máx.: ${formatMxn(item.max_recommended_offer)} MXN`;
+  try {
+    await navigator.clipboard.writeText(text);
+    copiedId.value = item.id;
+    setTimeout(() => {
+      if (copiedId.value === item.id) copiedId.value = null;
+    }, 1800);
+  } catch {
+    errorMsg.value = 'No se pudo copiar al portapapeles.';
+  }
 };
 
 const fetchEvaluations = async () => {
@@ -265,9 +280,19 @@ onMounted(fetchEvaluations);
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
-                <div class="text-xs text-slate-400">Oferta máx.</div>
-                <div class="text-base font-bold text-emerald-400">{{ formatMxn(currentResult.max_recommended_offer) }}</div>
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 flex items-start justify-between gap-2">
+                <div>
+                  <div class="text-xs text-slate-400">Oferta máx.</div>
+                  <div class="text-base font-bold text-emerald-400">{{ formatMxn(currentResult.max_recommended_offer) }}</div>
+                </div>
+                <button
+                  type="button"
+                  @click="copyMaxOffer(currentResult)"
+                  class="px-2 py-1 rounded text-[11px] bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition cursor-pointer"
+                  title="Copiar oferta máxima"
+                >
+                  {{ copiedId === currentResult.id ? 'Copiado' : 'Copiar' }}
+                </button>
               </div>
               <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
                 <div class="text-xs text-slate-400">Refacción est.</div>
