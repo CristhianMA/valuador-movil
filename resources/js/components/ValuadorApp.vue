@@ -20,13 +20,16 @@ const kpis = ref({
 const currentResult = ref(null);
 const loading = ref(false);
 const deletingId = ref(null);
+const updatingStatusId = ref(null);
 const copiedId = ref(null);
 const exportingCsv = ref(false);
 const errorMsg = ref('');
 
+const paidPriceDraft = ref('');
 const searchQuery = ref('');
 const verdictFilter = ref('TODOS');
 const lockFilter = ref('TODOS');
+const purchaseFilter = ref('TODOS');
 const formRef = ref(null);
 
 const formatMxn = (val) =>
@@ -35,6 +38,18 @@ const formatMxn = (val) =>
     currency: 'MXN',
     maximumFractionDigits: 0,
   }).format(Number(val || 0));
+
+const syncPaidPriceDraft = (item) => {
+  if (!item) {
+    paidPriceDraft.value = '';
+    return;
+  }
+  if (item.paid_price !== null && item.paid_price !== undefined && item.paid_price !== '') {
+    paidPriceDraft.value = String(Number(item.paid_price));
+  } else {
+    paidPriceDraft.value = String(Number(item.max_recommended_offer || 0));
+  }
+};
 
 const isQuoteItem = (item) =>
   Boolean(item?.agent_analysis?.quote_mode) ||
@@ -62,6 +77,26 @@ const lockBadge = (lockStatus) => {
       return {
         label: 'Libre',
         class: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+      };
+  }
+};
+
+const purchaseBadge = (status) => {
+  switch (String(status || 'pendiente')) {
+    case 'comprado':
+      return {
+        label: 'Comprado',
+        class: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+      };
+    case 'cerrado':
+      return {
+        label: 'Cerrado',
+        class: 'bg-slate-700/60 text-slate-300 border-slate-600',
+      };
+    default:
+      return {
+        label: 'Pendiente',
+        class: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
       };
   }
 };
@@ -125,6 +160,12 @@ const filteredEvaluations = computed(() => {
 
     if (!matchesLock) return false;
 
+    const matchesPurchase =
+      purchaseFilter.value === 'TODOS' ||
+      (item.purchase_status || 'pendiente') === purchaseFilter.value;
+
+    if (!matchesPurchase) return false;
+
     if (!q) return true;
 
     const haystack = [
@@ -133,6 +174,7 @@ const filteredEvaluations = computed(() => {
       item.storage,
       item.damage_description,
       item.verdict,
+      item.purchase_status,
     ]
       .filter(Boolean)
       .join(' ')
@@ -143,13 +185,18 @@ const filteredEvaluations = computed(() => {
 });
 
 const hasActiveFilters = computed(
-  () => searchQuery.value.trim() !== '' || verdictFilter.value !== 'TODOS' || lockFilter.value !== 'TODOS'
+  () =>
+    searchQuery.value.trim() !== '' ||
+    verdictFilter.value !== 'TODOS' ||
+    lockFilter.value !== 'TODOS' ||
+    purchaseFilter.value !== 'TODOS'
 );
 
 const resetFilters = () => {
   searchQuery.value = '';
   verdictFilter.value = 'TODOS';
   lockFilter.value = 'TODOS';
+  purchaseFilter.value = 'TODOS';
 };
 
 const exportCsv = () => {
@@ -160,6 +207,7 @@ const exportCsv = () => {
   if (searchQuery.value.trim() !== '') params.set('search', searchQuery.value.trim());
   if (verdictFilter.value !== 'TODOS') params.set('verdict', verdictFilter.value);
   if (lockFilter.value !== 'TODOS') params.set('lock_status', lockFilter.value);
+  if (purchaseFilter.value !== 'TODOS') params.set('purchase_status', purchaseFilter.value);
 
   const queryString = params.toString();
   const url = queryString ? `/api/evaluations/export?${queryString}` : '/api/evaluations/export';
@@ -172,6 +220,7 @@ const exportCsv = () => {
 
 const selectEvaluation = (item) => {
   currentResult.value = item;
+  syncPaidPriceDraft(item);
 };
 
 const loadIntoForm = (item) => {
@@ -184,6 +233,73 @@ const loadIntoForm = (item) => {
   form.asking_price = isQuoteItem(item) ? '' : String(item.asking_price ?? '');
   errorMsg.value = '';
   formRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null) => {
+  if (!item?.id || updatingStatusId.value) return;
+  errorMsg.value = '';
+  updatingStatusId.value = item.id;
+
+  const payload = {
+    purchase_status: newStatus,
+  };
+
+  if (newStatus === 'comprado') {
+    const hasCustom =
+      customPaidPrice !== null &&
+      customPaidPrice !== undefined &&
+      String(customPaidPrice).trim() !== '';
+    const rawPrice = hasCustom
+      ? customPaidPrice
+      : item.paid_price !== null && item.paid_price !== undefined
+        ? item.paid_price
+        : item.max_recommended_offer;
+    payload.paid_price = Number(rawPrice || 0);
+  } else {
+    payload.paid_price = null;
+  }
+
+  try {
+    const res = await fetch(`/api/evaluations/${item.id}/status`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      errorMsg.value = data.message || `Error ${res.status} al actualizar el estado.`;
+      return;
+    }
+
+    if (data.evaluation) {
+      const updatedItem = { ...data.evaluation };
+      evaluations.value = evaluations.value.map((e) =>
+        e.id === updatedItem.id ? updatedItem : e
+      );
+      if (currentResult.value?.id === updatedItem.id) {
+        currentResult.value = updatedItem;
+        syncPaidPriceDraft(updatedItem);
+      }
+    }
+
+    if (data.kpis) {
+      kpis.value = { ...data.kpis };
+    }
+  } catch {
+    errorMsg.value = 'Error de red al actualizar el estado.';
+  } finally {
+    updatingStatusId.value = null;
+  }
+};
+
+const savePaidPrice = async () => {
+  if (!currentResult.value) return;
+  await updatePurchaseStatus(currentResult.value, 'comprado', paidPriceDraft.value);
 };
 
 const buildVendorMessage = (item) => {
@@ -230,6 +346,7 @@ const fetchEvaluations = async () => {
     } else if (evaluations.value.length > 0) {
       currentResult.value = evaluations.value[0];
     }
+    syncPaidPriceDraft(currentResult.value);
   }
 };
 
@@ -255,6 +372,7 @@ const submitEvaluation = async () => {
       return;
     }
     currentResult.value = data;
+    syncPaidPriceDraft(data);
     await fetchEvaluations();
   } catch {
     errorMsg.value = 'No se pudo conectar con la API.';
@@ -407,6 +525,15 @@ onMounted(fetchEvaluations);
                   >
                     {{ lockBadge(currentResult.lock_status).label }}
                   </span>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[11px] font-medium border"
+                    :class="purchaseBadge(currentResult.purchase_status).class"
+                  >
+                    {{ purchaseBadge(currentResult.purchase_status).label }}
+                    <template v-if="currentResult.purchase_status === 'comprado' && currentResult.paid_price !== null">
+                      · {{ formatMxn(currentResult.paid_price) }}
+                    </template>
+                  </span>
                 </div>
                 <h3 class="text-xl font-bold mt-0.5">{{ currentResult.verdict }}</h3>
               </div>
@@ -456,6 +583,70 @@ onMounted(fetchEvaluations);
                 <div class="text-base font-semibold">
                   {{ formatMxn(currentResult.projected_net_profit) }} ({{ currentResult.projected_margin_pct }}%)
                 </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2.5 text-xs">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-slate-400 mr-1">Seguimiento:</span>
+                <button
+                  type="button"
+                  :disabled="updatingStatusId === currentResult.id"
+                  @click="updatePurchaseStatus(currentResult, 'pendiente')"
+                  class="px-2.5 py-1 rounded-md border transition cursor-pointer"
+                  :class="
+                    (currentResult.purchase_status || 'pendiente') === 'pendiente'
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 font-medium'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                  "
+                >
+                  Pendiente
+                </button>
+                <button
+                  type="button"
+                  :disabled="updatingStatusId === currentResult.id"
+                  @click="updatePurchaseStatus(currentResult, 'comprado', paidPriceDraft)"
+                  class="px-2.5 py-1 rounded-md border transition cursor-pointer"
+                  :class="
+                    currentResult.purchase_status === 'comprado'
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-medium'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                  "
+                >
+                  Comprado
+                </button>
+                <button
+                  type="button"
+                  :disabled="updatingStatusId === currentResult.id"
+                  @click="updatePurchaseStatus(currentResult, 'cerrado')"
+                  class="px-2.5 py-1 rounded-md border transition cursor-pointer"
+                  :class="
+                    currentResult.purchase_status === 'cerrado'
+                      ? 'bg-slate-700 border-slate-500 text-slate-100 font-medium'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                  "
+                >
+                  Cerrado
+                </button>
+              </div>
+
+              <div v-if="currentResult.purchase_status === 'comprado'" class="flex items-center gap-1.5">
+                <span class="text-slate-400">Pagado MXN:</span>
+                <input
+                  v-model="paidPriceDraft"
+                  type="number"
+                  min="0"
+                  step="any"
+                  class="w-24 rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-emerald-300"
+                />
+                <button
+                  type="button"
+                  :disabled="updatingStatusId === currentResult.id"
+                  @click="savePaidPrice"
+                  class="px-2 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 transition cursor-pointer"
+                >
+                  Guardar
+                </button>
               </div>
             </div>
 
@@ -515,6 +706,15 @@ onMounted(fetchEvaluations);
                 class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs placeholder:text-slate-500"
               />
               <select
+                v-model="purchaseFilter"
+                class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
+              >
+                <option value="TODOS">Todos los estados</option>
+                <option value="pendiente">Pendiente</option>
+                <option value="comprado">Comprado</option>
+                <option value="cerrado">Cerrado</option>
+              </select>
+              <select
                 v-model="lockFilter"
                 class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
               >
@@ -571,6 +771,15 @@ onMounted(fetchEvaluations);
                         >
                           {{ lockBadge(item.lock_status).label }}
                         </span>
+                        <span
+                          class="px-1.5 py-0.5 rounded-full text-[10px] font-medium border"
+                          :class="purchaseBadge(item.purchase_status).class"
+                        >
+                          {{ purchaseBadge(item.purchase_status).label }}
+                          <template v-if="item.purchase_status === 'comprado' && item.paid_price !== null">
+                            {{ formatMxn(item.paid_price) }}
+                          </template>
+                        </span>
                       </div>
                       <span class="block text-xs text-slate-400 truncate max-w-[210px]">{{ item.damage_description }}</span>
                     </td>
@@ -587,6 +796,16 @@ onMounted(fetchEvaluations);
                       </span>
                     </td>
                     <td class="py-2.5 pl-2 text-right whitespace-nowrap space-x-1">
+                      <button
+                        v-if="(item.purchase_status || 'pendiente') !== 'comprado'"
+                        type="button"
+                        @click.stop="updatePurchaseStatus(item, 'comprado')"
+                        :disabled="updatingStatusId === item.id"
+                        class="px-2 py-1 rounded-md text-xs text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-40 transition cursor-pointer"
+                        title="Marcar como comprado"
+                      >
+                        Comprar
+                      </button>
                       <button
                         type="button"
                         @click.stop="loadIntoForm(item)"

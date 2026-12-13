@@ -42,6 +42,11 @@ class EvaluationController extends Controller
             $query->where('lock_status', $lockStatus);
         }
 
+        $purchaseStatus = strtolower((string) $request->query('purchase_status', 'TODOS'));
+        if ($purchaseStatus !== '' && $purchaseStatus !== 'TODOS') {
+            $query->where('purchase_status', $purchaseStatus);
+        }
+
         $search = mb_strtolower(trim((string) $request->query('search', '')));
         if ($search !== '') {
             $like = '%' . $search . '%';
@@ -64,7 +69,13 @@ class EvaluationController extends Controller
             'reporte_imei' => 'Reporte IMEI',
         ];
 
-        return response()->streamDownload(function () use ($rows, $lockLabels) {
+        $purchaseLabels = [
+            'pendiente' => 'Pendiente',
+            'comprado' => 'Comprado',
+            'cerrado' => 'Cerrado',
+        ];
+
+        return response()->streamDownload(function () use ($rows, $lockLabels, $purchaseLabels) {
             $handle = fopen('php://output', 'w');
             fwrite($handle, "\xEF\xBB\xBF");
 
@@ -75,7 +86,9 @@ class EvaluationController extends Controller
                 'Modelo',
                 'Almacenamiento',
                 'Estado / Bloqueo',
+                'Estado compra',
                 'Precio pedido (MXN)',
+                'Precio pagado (MXN)',
                 'Oferta max. (MXN)',
                 'Refaccion est. (MXN)',
                 'Mano de obra / riesgo (MXN)',
@@ -93,6 +106,8 @@ class EvaluationController extends Controller
                     || strtoupper((string) $item->verdict) === 'COTIZAR_OFERTA'
                     || (float) $item->asking_price === 0.0;
 
+                $pStatus = $item->purchase_status ?: 'pendiente';
+
                 fputcsv($handle, [
                     $item->id,
                     optional($item->created_at)->format('Y-m-d H:i'),
@@ -100,7 +115,9 @@ class EvaluationController extends Controller
                     $item->model,
                     $item->storage ?: 'N/A',
                     $lockLabels[$item->lock_status] ?? $item->lock_status,
+                    $purchaseLabels[$pStatus] ?? $pStatus,
                     $isQuote ? 'Cotizar' : number_format((float) $item->asking_price, 2, '.', ''),
+                    $item->paid_price !== null ? number_format((float) $item->paid_price, 2, '.', '') : '',
                     number_format((float) $item->max_recommended_offer, 2, '.', ''),
                     number_format((float) $item->estimated_part_cost, 2, '.', ''),
                     number_format((float) $item->estimated_labor_risk, 2, '.', ''),
@@ -230,6 +247,8 @@ class EvaluationController extends Controller
             'projected_margin_pct' => $projectedMarginPct,
             'verdict' => $verdict,
             'risk_level' => $riskLevel,
+            'purchase_status' => 'pendiente',
+            'paid_price' => null,
             'agent_analysis' => [
                 'executive_summary' => $summary,
                 'negotiation_tip' => $negotiationTip,
@@ -241,6 +260,40 @@ class EvaluationController extends Controller
         ]);
 
         return response()->json($evaluation, 201);
+    }
+
+    public function updateStatus(Request $request, Evaluation $evaluation): JsonResponse
+    {
+        $validated = $request->validate([
+            'purchase_status' => 'required|in:pendiente,comprado,cerrado',
+            'paid_price' => 'nullable|numeric|min:0',
+        ]);
+
+        $status = $validated['purchase_status'];
+        $paidPrice = null;
+
+        if ($status === 'comprado') {
+            $paidPrice = (isset($validated['paid_price']) && $validated['paid_price'] !== '')
+                ? round((float) $validated['paid_price'], 2)
+                : round((float) $evaluation->max_recommended_offer, 2);
+        }
+
+        $evaluation->forceFill([
+            'purchase_status' => $status,
+            'paid_price' => $paidPrice,
+        ])->save();
+
+        $fresh = $evaluation->fresh();
+
+        return response()->json([
+            'evaluation' => $fresh,
+            'kpis' => [
+                'total_evaluated' => Evaluation::count(),
+                'viable_count' => Evaluation::whereIn('verdict', ['COMPRAR_Y_REPARAR', 'COMPRAR_PARA_PIEZAS', 'COTIZAR_OFERTA'])->count(),
+                'avg_margin_pct' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->avg('projected_margin_pct'), 1),
+                'potential_profit_sum' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->sum('projected_net_profit'), 2),
+            ],
+        ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     }
 
     public function destroy(Evaluation $evaluation): JsonResponse
