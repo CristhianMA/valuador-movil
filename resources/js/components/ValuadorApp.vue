@@ -101,6 +101,17 @@ const purchaseBadge = (status) => {
   }
 };
 
+const statusSelectClass = (status) => {
+  switch (String(status || 'pendiente')) {
+    case 'comprado':
+      return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200';
+    case 'cerrado':
+      return 'bg-slate-800 border-slate-600 text-slate-200';
+    default:
+      return 'bg-amber-500/15 border-amber-500/40 text-amber-200';
+  }
+};
+
 const verdictBadgeClass = (verdict) => {
   const v = String(verdict || '').toUpperCase();
   if (v.includes('COTIZAR')) {
@@ -438,11 +449,11 @@ onMounted(fetchEvaluations);
         </div>
       </header>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form
           ref="formRef"
           @submit.prevent="submitEvaluation"
-          class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 self-start"
+          class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4"
         >
           <h2 class="text-lg font-semibold">Nueva evaluación</h2>
 
@@ -510,7 +521,7 @@ onMounted(fetchEvaluations);
           </button>
         </form>
 
-        <div class="lg:col-span-7 space-y-5">
+        <div class="lg:col-span-7">
           <div v-if="currentResult" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -668,144 +679,151 @@ onMounted(fetchEvaluations);
               </div>
             </div>
           </div>
+        </div>
 
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 class="text-base font-semibold">
-                Evaluaciones recientes
-                <span class="text-xs font-normal text-slate-400">
-                  ({{ filteredEvaluations.length }} de {{ evaluations.length }})
-                </span>
-              </h2>
-              <div class="flex items-center gap-3">
-                <button
-                  v-if="hasActiveFilters"
-                  type="button"
-                  @click="resetFilters"
-                  class="text-xs text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
-                >
-                  Limpiar filtros
-                </button>
-                <button
-                  type="button"
-                  @click="exportCsv"
-                  :disabled="exportingCsv || !evaluations.length"
-                  class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 disabled:opacity-40 transition cursor-pointer"
-                  title="Descargar historial filtrado en CSV"
-                >
-                  {{ exportingCsv ? 'Descargando...' : 'Exportar CSV' }}
-                </button>
-              </div>
-            </div>
-
-            <div class="flex flex-col sm:flex-row gap-2">
-              <input
-                v-model="searchQuery"
-                type="text"
-                placeholder="Buscar marca, modelo o daño (ej. A56, G71, display)..."
-                class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs placeholder:text-slate-500"
-              />
-              <select
-                v-model="purchaseFilter"
-                class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
-              >
-                <option value="TODOS">Todos los estados</option>
-                <option value="pendiente">Pendiente</option>
-                <option value="comprado">Comprado</option>
-                <option value="cerrado">Cerrado</option>
-              </select>
-              <select
-                v-model="lockFilter"
-                class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
-              >
-                <option value="TODOS">Todos los bloqueos</option>
-                <option value="libre">Libre</option>
-                <option value="operador">Operador</option>
-                <option value="cuenta_google_icloud">Cuenta Google / iCloud</option>
-                <option value="reporte_imei">Reporte IMEI</option>
-              </select>
-            </div>
-
-            <div class="flex flex-wrap gap-1.5">
+        <div class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-base font-semibold">
+              Evaluaciones recientes
+              <span class="text-xs font-normal text-slate-400">
+                ({{ filteredEvaluations.length }} de {{ evaluations.length }})
+              </span>
+            </h2>
+            <div class="flex items-center gap-3">
               <button
-                v-for="opt in verdictFilterOptions"
-                :key="opt.key"
+                v-if="hasActiveFilters"
                 type="button"
-                @click="verdictFilter = opt.key"
-                class="px-2.5 py-1 rounded-full text-xs border transition cursor-pointer"
-                :class="
-                  verdictFilter === opt.key
-                    ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 font-medium'
-                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                "
+                @click="resetFilters"
+                class="text-xs text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
               >
-                {{ opt.label }} ({{ opt.count }})
+                Limpiar filtros
+              </button>
+              <button
+                type="button"
+                @click="exportCsv"
+                :disabled="exportingCsv || !evaluations.length"
+                class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 disabled:opacity-40 transition cursor-pointer"
+                title="Descargar historial filtrado en CSV"
+              >
+                {{ exportingCsv ? 'Descargando...' : 'Exportar CSV' }}
               </button>
             </div>
+          </div>
 
-            <div class="overflow-x-auto">
-              <table class="w-full text-sm text-left">
-                <thead class="text-xs text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th class="py-2 pr-3">Equipo</th>
-                    <th class="py-2 px-3">Pedido</th>
-                    <th class="py-2 px-3">Oferta máx.</th>
-                    <th class="py-2 px-3">Veredicto</th>
-                    <th class="py-2 pl-2 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-800/70">
-                  <tr
-                    v-for="item in filteredEvaluations"
-                    :key="item.id"
-                    @click="selectEvaluation(item)"
-                    class="cursor-pointer transition hover:bg-slate-800/50"
-                    :class="currentResult?.id === item.id ? 'bg-slate-800/70' : ''"
-                  >
-                    <td class="py-2.5 pr-3 font-medium">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <span>{{ item.brand }} {{ item.model }}</span>
-                        <span
-                          class="px-1.5 py-0.5 rounded-full text-[10px] font-medium border"
-                          :class="lockBadge(item.lock_status).class"
-                        >
-                          {{ lockBadge(item.lock_status).label }}
-                        </span>
-                        <span
-                          class="px-1.5 py-0.5 rounded-full text-[10px] font-medium border"
-                          :class="purchaseBadge(item.purchase_status).class"
-                        >
-                          {{ purchaseBadge(item.purchase_status).label }}
-                          <template v-if="item.purchase_status === 'comprado' && item.paid_price !== null">
-                            {{ formatMxn(item.paid_price) }}
-                          </template>
-                        </span>
-                      </div>
-                      <span class="block text-xs text-slate-400 truncate max-w-[210px]">{{ item.damage_description }}</span>
-                    </td>
-                    <td class="py-2.5 px-3 text-slate-300">
-                      {{ isQuoteItem(item) ? 'Cotizar' : formatMxn(item.asking_price) }}
-                    </td>
-                    <td class="py-2.5 px-3 text-emerald-400 font-medium">{{ formatMxn(item.max_recommended_offer) }}</td>
-                    <td class="py-2.5 px-3">
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input
+              v-model="searchQuery"
+              type="text"
+              placeholder="Buscar marca, modelo o daño (ej. A56, G71, display)..."
+              class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs placeholder:text-slate-500"
+            />
+            <select
+              v-model="purchaseFilter"
+              class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
+            >
+              <option value="TODOS">Todos los estados</option>
+              <option value="pendiente">Pendiente</option>
+              <option value="comprado">Comprado</option>
+              <option value="cerrado">Cerrado</option>
+            </select>
+            <select
+              v-model="lockFilter"
+              class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
+            >
+              <option value="TODOS">Todos los bloqueos</option>
+              <option value="libre">Libre</option>
+              <option value="operador">Operador</option>
+              <option value="cuenta_google_icloud">Cuenta Google / iCloud</option>
+              <option value="reporte_imei">Reporte IMEI</option>
+            </select>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="opt in verdictFilterOptions"
+              :key="opt.key"
+              type="button"
+              @click="verdictFilter = opt.key"
+              class="px-2.5 py-1 rounded-full text-xs border transition cursor-pointer"
+              :class="
+                verdictFilter === opt.key
+                  ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 font-medium'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+              "
+            >
+              {{ opt.label }} ({{ opt.count }})
+            </button>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="text-xs text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 pr-3">Equipo</th>
+                  <th class="py-2 px-3">Pedido</th>
+                  <th class="py-2 px-3">Oferta máx.</th>
+                  <th class="py-2 px-3">Veredicto</th>
+                  <th class="py-2 pl-2 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/70">
+                <tr
+                  v-for="item in filteredEvaluations"
+                  :key="item.id"
+                  @click="selectEvaluation(item)"
+                  class="cursor-pointer transition hover:bg-slate-800/50"
+                  :class="currentResult?.id === item.id ? 'bg-slate-800/70' : ''"
+                >
+                  <td class="py-2.5 pr-3 font-medium">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span>{{ item.brand }} {{ item.model }}</span>
                       <span
-                        class="px-2 py-0.5 rounded-full text-xs font-semibold border"
-                        :class="verdictBadgeClass(item.verdict)"
+                        class="px-1.5 py-0.5 rounded-full text-[10px] font-medium border"
+                        :class="lockBadge(item.lock_status).class"
                       >
-                        {{ item.verdict }}
+                        {{ lockBadge(item.lock_status).label }}
                       </span>
-                    </td>
-                    <td class="py-2.5 pl-2 text-right whitespace-nowrap space-x-1">
-                      <button
-                        v-if="(item.purchase_status || 'pendiente') !== 'comprado'"
-                        type="button"
-                        @click.stop="updatePurchaseStatus(item, 'comprado')"
-                        :disabled="updatingStatusId === item.id"
-                        class="px-2 py-1 rounded-md text-xs text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-40 transition cursor-pointer"
-                        title="Marcar como comprado"
+                      <span
+                        class="px-1.5 py-0.5 rounded-full text-[10px] font-medium border"
+                        :class="purchaseBadge(item.purchase_status).class"
                       >
-                        Comprar
-                      </button>
+                        {{ purchaseBadge(item.purchase_status).label }}
+                        <template v-if="item.purchase_status === 'comprado' && item.paid_price !== null">
+                          {{ formatMxn(item.paid_price) }}
+                        </template>
+                      </span>
+                    </div>
+                    <span class="block text-xs text-slate-400 truncate max-w-md">{{ item.damage_description }}</span>
+                  </td>
+                  <td class="py-2.5 px-3 text-slate-300 whitespace-nowrap">
+                    {{ isQuoteItem(item) ? 'Cotizar' : formatMxn(item.asking_price) }}
+                  </td>
+                  <td class="py-2.5 px-3 text-emerald-400 font-medium whitespace-nowrap">
+                    {{ formatMxn(item.max_recommended_offer) }}
+                  </td>
+                  <td class="py-2.5 px-3 whitespace-nowrap">
+                    <span
+                      class="px-2 py-0.5 rounded-full text-xs font-semibold border"
+                      :class="verdictBadgeClass(item.verdict)"
+                    >
+                      {{ item.verdict }}
+                    </span>
+                  </td>
+                  <td class="py-2.5 pl-2 text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-1.5">
+                      <select
+                        :value="item.purchase_status || 'pendiente'"
+                        :disabled="updatingStatusId === item.id"
+                        @click.stop
+                        @change="updatePurchaseStatus(item, $event.target.value)"
+                        class="rounded-md border px-2 py-1 text-xs font-medium cursor-pointer focus:outline-none"
+                        :class="statusSelectClass(item.purchase_status)"
+                        title="Cambiar estado de compra"
+                      >
+                        <option value="pendiente" class="bg-slate-900 text-amber-200">Pendiente</option>
+                        <option value="comprado" class="bg-slate-900 text-emerald-200">Comprado</option>
+                        <option value="cerrado" class="bg-slate-900 text-slate-200">Cerrado</option>
+                      </select>
                       <button
                         type="button"
                         @click.stop="loadIntoForm(item)"
@@ -823,16 +841,16 @@ onMounted(fetchEvaluations);
                       >
                         {{ deletingId === item.id ? '...' : 'Eliminar' }}
                       </button>
-                    </td>
-                  </tr>
-                  <tr v-if="!filteredEvaluations.length">
-                    <td colspan="5" class="py-4 text-center text-slate-500">
-                      {{ evaluations.length ? 'Ningún equipo coincide con los filtros actuales.' : 'Aún no hay evaluaciones registradas.' }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+                    </div>
+                  </td>
+                </tr>
+                <tr v-if="!filteredEvaluations.length">
+                  <td colspan="5" class="py-4 text-center text-slate-500">
+                    {{ evaluations.length ? 'Ningún equipo coincide con los filtros actuales.' : 'Aún no hay evaluaciones registradas.' }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
