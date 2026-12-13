@@ -13,7 +13,7 @@ class EvaluationController extends Controller
     public function index(): JsonResponse
     {
         return response()->json([
-            'evaluations' => Evaluation::latest()->take(20)->get(),
+            'evaluations' => Evaluation::latest()->take(100)->get(),
             'kpis' => [
                 'total_evaluated' => Evaluation::count(),
                 'viable_count' => Evaluation::whereIn('verdict', ['COMPRAR_Y_REPARAR', 'COMPRAR_PARA_PIEZAS', 'COTIZAR_OFERTA'])->count(),

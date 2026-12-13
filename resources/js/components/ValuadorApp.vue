@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 
 const form = reactive({
   brand: 'Samsung',
@@ -22,6 +22,11 @@ const loading = ref(false);
 const deletingId = ref(null);
 const copiedId = ref(null);
 const errorMsg = ref('');
+
+const searchQuery = ref('');
+const verdictFilter = ref('TODOS');
+const lockFilter = ref('TODOS');
+const formRef = ref(null);
 
 const formatMxn = (val) =>
   new Intl.NumberFormat('es-MX', {
@@ -74,8 +79,92 @@ const verdictBadgeClass = (verdict) => {
   return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
 };
 
+const verdictFilterOptions = computed(() => [
+  { key: 'TODOS', label: 'Todos', count: evaluations.value.length },
+  {
+    key: 'VIABLES',
+    label: 'Viables',
+    count: evaluations.value.filter((e) => e.verdict !== 'DESCARTAR').length,
+  },
+  {
+    key: 'COMPRAR_Y_REPARAR',
+    label: 'Reparar',
+    count: evaluations.value.filter((e) => e.verdict === 'COMPRAR_Y_REPARAR').length,
+  },
+  {
+    key: 'COMPRAR_PARA_PIEZAS',
+    label: 'Piezas',
+    count: evaluations.value.filter((e) => e.verdict === 'COMPRAR_PARA_PIEZAS').length,
+  },
+  {
+    key: 'COTIZAR_OFERTA',
+    label: 'Cotizar',
+    count: evaluations.value.filter((e) => e.verdict === 'COTIZAR_OFERTA').length,
+  },
+  {
+    key: 'DESCARTAR',
+    label: 'Descartar',
+    count: evaluations.value.filter((e) => e.verdict === 'DESCARTAR').length,
+  },
+]);
+
+const filteredEvaluations = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+
+  return evaluations.value.filter((item) => {
+    const matchesVerdict =
+      verdictFilter.value === 'TODOS' ||
+      (verdictFilter.value === 'VIABLES' && item.verdict !== 'DESCARTAR') ||
+      item.verdict === verdictFilter.value;
+
+    if (!matchesVerdict) return false;
+
+    const matchesLock =
+      lockFilter.value === 'TODOS' || (item.lock_status || 'libre') === lockFilter.value;
+
+    if (!matchesLock) return false;
+
+    if (!q) return true;
+
+    const haystack = [
+      item.brand,
+      item.model,
+      item.storage,
+      item.damage_description,
+      item.verdict,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+
+    return haystack.includes(q);
+  });
+});
+
+const hasActiveFilters = computed(
+  () => searchQuery.value.trim() !== '' || verdictFilter.value !== 'TODOS' || lockFilter.value !== 'TODOS'
+);
+
+const resetFilters = () => {
+  searchQuery.value = '';
+  verdictFilter.value = 'TODOS';
+  lockFilter.value = 'TODOS';
+};
+
 const selectEvaluation = (item) => {
   currentResult.value = item;
+};
+
+const loadIntoForm = (item) => {
+  if (!item) return;
+  form.brand = item.brand || '';
+  form.model = item.model || '';
+  form.storage = item.storage || '';
+  form.lock_status = item.lock_status || 'libre';
+  form.damage_description = item.damage_description || '';
+  form.asking_price = isQuoteItem(item) ? '' : String(item.asking_price ?? '');
+  errorMsg.value = '';
+  formRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 
 const buildVendorMessage = (item) => {
@@ -214,6 +303,7 @@ onMounted(fetchEvaluations);
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <form
+          ref="formRef"
           @submit.prevent="submitEvaluation"
           class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 self-start"
         >
@@ -301,12 +391,22 @@ onMounted(fetchEvaluations);
                 </div>
                 <h3 class="text-xl font-bold mt-0.5">{{ currentResult.verdict }}</h3>
               </div>
-              <span
-                class="px-3 py-1 rounded-full text-xs font-semibold border"
-                :class="verdictBadgeClass(currentResult.verdict)"
-              >
-                Riesgo: {{ currentResult.risk_level }}
-              </span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  @click="loadIntoForm(currentResult)"
+                  class="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 transition cursor-pointer"
+                  title="Cargar en el formulario para contraoferta"
+                >
+                  Re-evaluar
+                </button>
+                <span
+                  class="px-3 py-1 rounded-full text-xs font-semibold border"
+                  :class="verdictBadgeClass(currentResult.verdict)"
+                >
+                  Riesgo: {{ currentResult.risk_level }}
+                </span>
+              </div>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -359,11 +459,60 @@ onMounted(fetchEvaluations);
             </div>
           </div>
 
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="text-base font-semibold">Evaluaciones recientes</h2>
-              <span class="text-xs text-slate-400">Clic en una fila para ver detalle</span>
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-base font-semibold">
+                Evaluaciones recientes
+                <span class="text-xs font-normal text-slate-400">
+                  ({{ filteredEvaluations.length }} de {{ evaluations.length }})
+                </span>
+              </h2>
+              <button
+                v-if="hasActiveFilters"
+                type="button"
+                @click="resetFilters"
+                class="text-xs text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
+              >
+                Limpiar filtros
+              </button>
             </div>
+
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input
+                v-model="searchQuery"
+                type="text"
+                placeholder="Buscar marca, modelo o daño (ej. A56, G71, display)..."
+                class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs placeholder:text-slate-500"
+              />
+              <select
+                v-model="lockFilter"
+                class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
+              >
+                <option value="TODOS">Todos los bloqueos</option>
+                <option value="libre">Libre</option>
+                <option value="operador">Operador</option>
+                <option value="cuenta_google_icloud">Cuenta Google / iCloud</option>
+                <option value="reporte_imei">Reporte IMEI</option>
+              </select>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="opt in verdictFilterOptions"
+                :key="opt.key"
+                type="button"
+                @click="verdictFilter = opt.key"
+                class="px-2.5 py-1 rounded-full text-xs border transition cursor-pointer"
+                :class="
+                  verdictFilter === opt.key
+                    ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 font-medium'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                "
+              >
+                {{ opt.label }} ({{ opt.count }})
+              </button>
+            </div>
+
             <div class="overflow-x-auto">
               <table class="w-full text-sm text-left">
                 <thead class="text-xs text-slate-400 border-b border-slate-800">
@@ -372,12 +521,12 @@ onMounted(fetchEvaluations);
                     <th class="py-2 px-3">Pedido</th>
                     <th class="py-2 px-3">Oferta máx.</th>
                     <th class="py-2 px-3">Veredicto</th>
-                    <th class="py-2 pl-2 text-right">Acción</th>
+                    <th class="py-2 pl-2 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-800/70">
                   <tr
-                    v-for="item in evaluations"
+                    v-for="item in filteredEvaluations"
                     :key="item.id"
                     @click="selectEvaluation(item)"
                     class="cursor-pointer transition hover:bg-slate-800/50"
@@ -393,7 +542,7 @@ onMounted(fetchEvaluations);
                           {{ lockBadge(item.lock_status).label }}
                         </span>
                       </div>
-                      <span class="block text-xs text-slate-400 truncate max-w-[220px]">{{ item.damage_description }}</span>
+                      <span class="block text-xs text-slate-400 truncate max-w-[210px]">{{ item.damage_description }}</span>
                     </td>
                     <td class="py-2.5 px-3 text-slate-300">
                       {{ isQuoteItem(item) ? 'Cotizar' : formatMxn(item.asking_price) }}
@@ -407,7 +556,15 @@ onMounted(fetchEvaluations);
                         {{ item.verdict }}
                       </span>
                     </td>
-                    <td class="py-2.5 pl-2 text-right">
+                    <td class="py-2.5 pl-2 text-right whitespace-nowrap space-x-1">
+                      <button
+                        type="button"
+                        @click.stop="loadIntoForm(item)"
+                        class="px-2 py-1 rounded-md text-xs text-slate-300 hover:text-indigo-200 hover:bg-indigo-500/10 transition cursor-pointer"
+                        title="Cargar en formulario"
+                      >
+                        Re-evaluar
+                      </button>
                       <button
                         type="button"
                         @click.stop="deleteEvaluation(item)"
@@ -419,8 +576,10 @@ onMounted(fetchEvaluations);
                       </button>
                     </td>
                   </tr>
-                  <tr v-if="!evaluations.length">
-                    <td colspan="5" class="py-4 text-center text-slate-500">Aún no hay evaluaciones registradas.</td>
+                  <tr v-if="!filteredEvaluations.length">
+                    <td colspan="5" class="py-4 text-center text-slate-500">
+                      {{ evaluations.length ? 'Ningún equipo coincide con los filtros actuales.' : 'Aún no hay evaluaciones registradas.' }}
+                    </td>
                   </tr>
                 </tbody>
               </table>
