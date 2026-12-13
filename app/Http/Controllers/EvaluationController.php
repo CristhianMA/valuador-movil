@@ -15,12 +15,7 @@ class EvaluationController extends Controller
     {
         return response()->json([
             'evaluations' => Evaluation::latest()->take(100)->get(),
-            'kpis' => [
-                'total_evaluated' => Evaluation::count(),
-                'viable_count' => Evaluation::whereIn('verdict', ['COMPRAR_Y_REPARAR', 'COMPRAR_PARA_PIEZAS', 'COTIZAR_OFERTA'])->count(),
-                'avg_margin_pct' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->avg('projected_margin_pct'), 1),
-                'potential_profit_sum' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->sum('projected_net_profit'), 2),
-            ],
+            'kpis' => $this->buildKpis(),
         ]);
     }
 
@@ -55,7 +50,8 @@ class EvaluationController extends Controller
                     ->orWhereRaw('LOWER(model) LIKE ?', [$like])
                     ->orWhereRaw('LOWER(COALESCE(storage, "")) LIKE ?', [$like])
                     ->orWhereRaw('LOWER(damage_description) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(verdict) LIKE ?', [$like]);
+                    ->orWhereRaw('LOWER(verdict) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(COALESCE(purchase_status, "")) LIKE ?', [$like]);
             });
         }
 
@@ -72,6 +68,7 @@ class EvaluationController extends Controller
         $purchaseLabels = [
             'pendiente' => 'Pendiente',
             'comprado' => 'Comprado',
+            'vendido' => 'Vendido',
             'cerrado' => 'Cerrado',
         ];
 
@@ -89,6 +86,9 @@ class EvaluationController extends Controller
                 'Estado compra',
                 'Precio pedido (MXN)',
                 'Precio pagado (MXN)',
+                'Refaccion real (MXN)',
+                'Precio venta real (MXN)',
+                'Utilidad real (MXN)',
                 'Oferta max. (MXN)',
                 'Refaccion est. (MXN)',
                 'Mano de obra / riesgo (MXN)',
@@ -107,6 +107,12 @@ class EvaluationController extends Controller
                     || (float) $item->asking_price === 0.0;
 
                 $pStatus = $item->purchase_status ?: 'pendiente';
+                $realProfit = null;
+                if ($pStatus === 'vendido' && $item->sold_price !== null) {
+                    $paid = (float) ($item->paid_price ?? 0);
+                    $part = (float) ($item->actual_part_cost ?? 0);
+                    $realProfit = round((float) $item->sold_price - ($paid + $part), 2);
+                }
 
                 fputcsv($handle, [
                     $item->id,
@@ -118,6 +124,9 @@ class EvaluationController extends Controller
                     $purchaseLabels[$pStatus] ?? $pStatus,
                     $isQuote ? 'Cotizar' : number_format((float) $item->asking_price, 2, '.', ''),
                     $item->paid_price !== null ? number_format((float) $item->paid_price, 2, '.', '') : '',
+                    $item->actual_part_cost !== null ? number_format((float) $item->actual_part_cost, 2, '.', '') : '',
+                    $item->sold_price !== null ? number_format((float) $item->sold_price, 2, '.', '') : '',
+                    $realProfit !== null ? number_format($realProfit, 2, '.', '') : '',
                     number_format((float) $item->max_recommended_offer, 2, '.', ''),
                     number_format((float) $item->estimated_part_cost, 2, '.', ''),
                     number_format((float) $item->estimated_labor_risk, 2, '.', ''),
@@ -249,6 +258,8 @@ class EvaluationController extends Controller
             'risk_level' => $riskLevel,
             'purchase_status' => 'pendiente',
             'paid_price' => null,
+            'actual_part_cost' => null,
+            'sold_price' => null,
             'agent_analysis' => [
                 'executive_summary' => $summary,
                 'negotiation_tip' => $negotiationTip,
@@ -265,34 +276,67 @@ class EvaluationController extends Controller
     public function updateStatus(Request $request, Evaluation $evaluation): JsonResponse
     {
         $validated = $request->validate([
-            'purchase_status' => 'required|in:pendiente,comprado,cerrado',
+            'purchase_status' => 'required|in:pendiente,comprado,vendido,cerrado',
             'paid_price' => 'nullable|numeric|min:0',
+            'actual_part_cost' => 'nullable|numeric|min:0',
+            'sold_price' => 'nullable|numeric|min:0',
         ]);
 
         $status = $validated['purchase_status'];
         $paidPrice = null;
+        $actualPartCost = null;
+        $soldPrice = null;
 
         if ($status === 'comprado') {
             $paidPrice = (isset($validated['paid_price']) && $validated['paid_price'] !== '')
                 ? round((float) $validated['paid_price'], 2)
-                : round((float) $evaluation->max_recommended_offer, 2);
+                : ($evaluation->paid_price !== null
+                    ? round((float) $evaluation->paid_price, 2)
+                    : round((float) $evaluation->max_recommended_offer, 2));
+
+            if (isset($validated['actual_part_cost']) && $validated['actual_part_cost'] !== '') {
+                $actualPartCost = round((float) $validated['actual_part_cost'], 2);
+            } elseif ($evaluation->actual_part_cost !== null) {
+                $actualPartCost = round((float) $evaluation->actual_part_cost, 2);
+            }
+
+            if (isset($validated['sold_price']) && $validated['sold_price'] !== '') {
+                $soldPrice = round((float) $validated['sold_price'], 2);
+            } elseif ($evaluation->sold_price !== null) {
+                $soldPrice = round((float) $evaluation->sold_price, 2);
+            }
+        } elseif ($status === 'vendido') {
+            $paidPrice = (isset($validated['paid_price']) && $validated['paid_price'] !== '')
+                ? round((float) $validated['paid_price'], 2)
+                : ($evaluation->paid_price !== null
+                    ? round((float) $evaluation->paid_price, 2)
+                    : round((float) $evaluation->max_recommended_offer, 2));
+
+            $actualPartCost = (isset($validated['actual_part_cost']) && $validated['actual_part_cost'] !== '')
+                ? round((float) $validated['actual_part_cost'], 2)
+                : ($evaluation->actual_part_cost !== null
+                    ? round((float) $evaluation->actual_part_cost, 2)
+                    : round((float) $evaluation->estimated_part_cost, 2));
+
+            $soldPrice = (isset($validated['sold_price']) && $validated['sold_price'] !== '')
+                ? round((float) $validated['sold_price'], 2)
+                : ($evaluation->sold_price !== null
+                    ? round((float) $evaluation->sold_price, 2)
+                    : round((float) $evaluation->estimated_resale_price, 2));
         }
 
         $evaluation->forceFill([
             'purchase_status' => $status,
             'paid_price' => $paidPrice,
+            'actual_part_cost' => $actualPartCost,
+            'sold_price' => $soldPrice,
         ])->save();
 
         $fresh = $evaluation->fresh();
 
         return response()->json([
             'evaluation' => $fresh,
-            'kpis' => [
-                'total_evaluated' => Evaluation::count(),
-                'viable_count' => Evaluation::whereIn('verdict', ['COMPRAR_Y_REPARAR', 'COMPRAR_PARA_PIEZAS', 'COTIZAR_OFERTA'])->count(),
-                'avg_margin_pct' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->avg('projected_margin_pct'), 1),
-                'potential_profit_sum' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->sum('projected_net_profit'), 2),
-            ],
+            'kpis' => $this->buildKpis(),
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     }
 
@@ -302,12 +346,41 @@ class EvaluationController extends Controller
 
         return response()->json([
             'deleted' => true,
-            'kpis' => [
-                'total_evaluated' => Evaluation::count(),
-                'viable_count' => Evaluation::whereIn('verdict', ['COMPRAR_Y_REPARAR', 'COMPRAR_PARA_PIEZAS', 'COTIZAR_OFERTA'])->count(),
-                'avg_margin_pct' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->avg('projected_margin_pct'), 1),
-                'potential_profit_sum' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->sum('projected_net_profit'), 2),
-            ],
+            'kpis' => $this->buildKpis(),
         ]);
+    }
+
+    private function buildKpis(): array
+    {
+        $all = Evaluation::all();
+        $viable = $all->whereIn('verdict', ['COMPRAR_Y_REPARAR', 'COMPRAR_PARA_PIEZAS', 'COTIZAR_OFERTA']);
+
+        $purchasedOrSold = $all->whereIn('purchase_status', ['comprado', 'vendido']);
+        $realInvestedSum = round((float) $purchasedOrSold->sum(fn ($e) => (float) ($e->paid_price ?? 0)), 2);
+        $realPartCostSum = round((float) $purchasedOrSold->sum(fn ($e) => (float) ($e->actual_part_cost ?? 0)), 2);
+
+        $soldItems = $all->where('purchase_status', 'vendido');
+        $soldCount = $soldItems->count();
+        $realRevenueSum = round((float) $soldItems->sum(fn ($e) => (float) ($e->sold_price ?? 0)), 2);
+        $soldCostBasis = round((float) $soldItems->sum(
+            fn ($e) => (float) ($e->paid_price ?? 0) + (float) ($e->actual_part_cost ?? 0)
+        ), 2);
+        $realNetProfitSum = round($realRevenueSum - $soldCostBasis, 2);
+        $realMarginPct = $realRevenueSum > 0
+            ? round(($realNetProfitSum / $realRevenueSum) * 100, 1)
+            : 0.0;
+
+        return [
+            'total_evaluated' => $all->count(),
+            'viable_count' => $viable->count(),
+            'avg_margin_pct' => round((float) $viable->avg('projected_margin_pct'), 1),
+            'potential_profit_sum' => round((float) $viable->sum('projected_net_profit'), 2),
+            'sold_count' => $soldCount,
+            'real_invested_sum' => $realInvestedSum,
+            'real_part_cost_sum' => $realPartCostSum,
+            'real_revenue_sum' => $realRevenueSum,
+            'real_net_profit_sum' => $realNetProfitSum,
+            'real_margin_pct' => $realMarginPct,
+        ];
     }
 }

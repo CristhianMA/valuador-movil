@@ -16,6 +16,12 @@ const kpis = ref({
   viable_count: 0,
   avg_margin_pct: 0,
   potential_profit_sum: 0,
+  sold_count: 0,
+  real_invested_sum: 0,
+  real_part_cost_sum: 0,
+  real_revenue_sum: 0,
+  real_net_profit_sum: 0,
+  real_margin_pct: 0,
 });
 const currentResult = ref(null);
 const loading = ref(false);
@@ -26,6 +32,8 @@ const exportingCsv = ref(false);
 const errorMsg = ref('');
 
 const paidPriceDraft = ref('');
+const actualPartCostDraft = ref('');
+const soldPriceDraft = ref('');
 const searchQuery = ref('');
 const verdictFilter = ref('TODOS');
 const lockFilter = ref('TODOS');
@@ -39,15 +47,30 @@ const formatMxn = (val) =>
     maximumFractionDigits: 0,
   }).format(Number(val || 0));
 
-const syncPaidPriceDraft = (item) => {
+const syncFinancialDrafts = (item) => {
   if (!item) {
     paidPriceDraft.value = '';
+    actualPartCostDraft.value = '';
+    soldPriceDraft.value = '';
     return;
   }
+
   if (item.paid_price !== null && item.paid_price !== undefined && item.paid_price !== '') {
     paidPriceDraft.value = String(Number(item.paid_price));
   } else {
     paidPriceDraft.value = String(Number(item.max_recommended_offer || 0));
+  }
+
+  if (item.actual_part_cost !== null && item.actual_part_cost !== undefined && item.actual_part_cost !== '') {
+    actualPartCostDraft.value = String(Number(item.actual_part_cost));
+  } else {
+    actualPartCostDraft.value = String(Number(item.estimated_part_cost || 0));
+  }
+
+  if (item.sold_price !== null && item.sold_price !== undefined && item.sold_price !== '') {
+    soldPriceDraft.value = String(Number(item.sold_price));
+  } else {
+    soldPriceDraft.value = String(Number(item.estimated_resale_price || 0));
   }
 };
 
@@ -83,6 +106,11 @@ const lockBadge = (lockStatus) => {
 
 const purchaseBadge = (status) => {
   switch (String(status || 'pendiente')) {
+    case 'vendido':
+      return {
+        label: 'Vendido',
+        class: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+      };
     case 'comprado':
       return {
         label: 'Comprado',
@@ -103,6 +131,8 @@ const purchaseBadge = (status) => {
 
 const statusSelectClass = (status) => {
   switch (String(status || 'pendiente')) {
+    case 'vendido':
+      return 'bg-sky-500/15 border-sky-500/40 text-sky-200';
     case 'comprado':
       return 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200';
     case 'cerrado':
@@ -231,7 +261,7 @@ const exportCsv = () => {
 
 const selectEvaluation = (item) => {
   currentResult.value = item;
-  syncPaidPriceDraft(item);
+  syncFinancialDrafts(item);
 };
 
 const loadIntoForm = (item) => {
@@ -246,7 +276,7 @@ const loadIntoForm = (item) => {
   formRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 
-const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null) => {
+const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null, customPartCost = null, customSoldPrice = null) => {
   if (!item?.id || updatingStatusId.value) return;
   errorMsg.value = '';
   updatingStatusId.value = item.id;
@@ -256,18 +286,59 @@ const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null) => 
   };
 
   if (newStatus === 'comprado') {
-    const hasCustom =
+    const hasPaid =
       customPaidPrice !== null &&
       customPaidPrice !== undefined &&
       String(customPaidPrice).trim() !== '';
-    const rawPrice = hasCustom
+    const rawPaid = hasPaid
       ? customPaidPrice
       : item.paid_price !== null && item.paid_price !== undefined
         ? item.paid_price
         : item.max_recommended_offer;
-    payload.paid_price = Number(rawPrice || 0);
+    payload.paid_price = Number(rawPaid || 0);
+
+    if (customPartCost !== null && customPartCost !== undefined && String(customPartCost).trim() !== '') {
+      payload.actual_part_cost = Number(customPartCost || 0);
+    } else if (item.actual_part_cost !== null && item.actual_part_cost !== undefined) {
+      payload.actual_part_cost = Number(item.actual_part_cost || 0);
+    }
+  } else if (newStatus === 'vendido') {
+    const hasPaid =
+      customPaidPrice !== null &&
+      customPaidPrice !== undefined &&
+      String(customPaidPrice).trim() !== '';
+    const rawPaid = hasPaid
+      ? customPaidPrice
+      : item.paid_price !== null && item.paid_price !== undefined
+        ? item.paid_price
+        : item.max_recommended_offer;
+    payload.paid_price = Number(rawPaid || 0);
+
+    const hasPart =
+      customPartCost !== null &&
+      customPartCost !== undefined &&
+      String(customPartCost).trim() !== '';
+    const rawPart = hasPart
+      ? customPartCost
+      : item.actual_part_cost !== null && item.actual_part_cost !== undefined
+        ? item.actual_part_cost
+        : item.estimated_part_cost;
+    payload.actual_part_cost = Number(rawPart || 0);
+
+    const hasSold =
+      customSoldPrice !== null &&
+      customSoldPrice !== undefined &&
+      String(customSoldPrice).trim() !== '';
+    const rawSold = hasSold
+      ? customSoldPrice
+      : item.sold_price !== null && item.sold_price !== undefined
+        ? item.sold_price
+        : item.estimated_resale_price;
+    payload.sold_price = Number(rawSold || 0);
   } else {
     payload.paid_price = null;
+    payload.actual_part_cost = null;
+    payload.sold_price = null;
   }
 
   try {
@@ -294,12 +365,12 @@ const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null) => 
       );
       if (currentResult.value?.id === updatedItem.id) {
         currentResult.value = updatedItem;
-        syncPaidPriceDraft(updatedItem);
+        syncFinancialDrafts(updatedItem);
       }
     }
 
     if (data.kpis) {
-      kpis.value = { ...data.kpis };
+      kpis.value = { ...kpis.value, ...data.kpis };
     }
   } catch {
     errorMsg.value = 'Error de red al actualizar el estado.';
@@ -308,9 +379,17 @@ const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null) => 
   }
 };
 
-const savePaidPrice = async () => {
+const saveFinancials = async () => {
   if (!currentResult.value) return;
-  await updatePurchaseStatus(currentResult.value, 'comprado', paidPriceDraft.value);
+  const targetStatus =
+    currentResult.value.purchase_status === 'vendido' ? 'vendido' : 'comprado';
+  await updatePurchaseStatus(
+    currentResult.value,
+    targetStatus,
+    paidPriceDraft.value,
+    actualPartCostDraft.value,
+    soldPriceDraft.value
+  );
 };
 
 const buildVendorMessage = (item) => {
@@ -350,14 +429,14 @@ const fetchEvaluations = async () => {
   if (res.ok) {
     const data = await res.json();
     evaluations.value = data.evaluations || [];
-    if (data.kpis) kpis.value = data.kpis;
+    if (data.kpis) kpis.value = { ...kpis.value, ...data.kpis };
     if (currentResult.value) {
       const updatedSelected = evaluations.value.find((e) => e.id === currentResult.value.id);
       currentResult.value = updatedSelected || evaluations.value[0] || null;
     } else if (evaluations.value.length > 0) {
       currentResult.value = evaluations.value[0];
     }
-    syncPaidPriceDraft(currentResult.value);
+    syncFinancialDrafts(currentResult.value);
   }
 };
 
@@ -383,7 +462,7 @@ const submitEvaluation = async () => {
       return;
     }
     currentResult.value = data;
-    syncPaidPriceDraft(data);
+    syncFinancialDrafts(data);
     await fetchEvaluations();
   } catch {
     errorMsg.value = 'No se pudo conectar con la API.';
@@ -424,27 +503,52 @@ onMounted(fetchEvaluations);
 <template>
   <div class="min-h-screen bg-slate-950 text-slate-100 p-6">
     <div class="max-w-6xl mx-auto space-y-6">
-      <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <div>
-          <h1 class="text-2xl font-bold tracking-tight">Valuador Móvil MX</h1>
-          <p class="text-sm text-slate-400">Viabilidad de compra, refacción y reventa en pesos mexicanos</p>
+      <header class="space-y-3 border-b border-slate-800 pb-4">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 class="text-2xl font-bold tracking-tight">Valuador Móvil MX</h1>
+            <p class="text-sm text-slate-400">Viabilidad de compra, refacción y reventa en pesos mexicanos</p>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-right">
+            <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+              <div class="text-xs text-slate-400">Evaluados</div>
+              <div class="text-lg font-semibold">{{ kpis.total_evaluated }}</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+              <div class="text-xs text-slate-400">Viables</div>
+              <div class="text-lg font-semibold text-emerald-400">{{ kpis.viable_count }}</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+              <div class="text-xs text-slate-400">Margen prom. est.</div>
+              <div class="text-lg font-semibold">{{ kpis.avg_margin_pct }}%</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+              <div class="text-xs text-slate-400">Utilidad est.</div>
+              <div class="text-lg font-semibold text-sky-400">{{ formatMxn(kpis.potential_profit_sum) }}</div>
+            </div>
+          </div>
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-right">
-          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
-            <div class="text-xs text-slate-400">Evaluados</div>
-            <div class="text-lg font-semibold">{{ kpis.total_evaluated }}</div>
-          </div>
-          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
-            <div class="text-xs text-slate-400">Viables</div>
-            <div class="text-lg font-semibold text-emerald-400">{{ kpis.viable_count }}</div>
-          </div>
-          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
-            <div class="text-xs text-slate-400">Margen prom.</div>
-            <div class="text-lg font-semibold">{{ kpis.avg_margin_pct }}%</div>
-          </div>
-          <div class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
-            <div class="text-xs text-slate-400">Utilidad est.</div>
-            <div class="text-lg font-semibold text-sky-400">{{ formatMxn(kpis.potential_profit_sum) }}</div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border border-slate-800/80 rounded-lg px-3.5 py-2 text-xs">
+          <span class="font-medium text-slate-300">
+            Cierre real ({{ kpis.sold_count }} {{ kpis.sold_count === 1 ? 'vendido' : 'vendidos' }})
+          </span>
+          <div class="flex flex-wrap items-center gap-4 text-slate-300">
+            <span>
+              Invertido: <strong class="text-amber-300">{{ formatMxn(kpis.real_invested_sum) }}</strong>
+            </span>
+            <span>
+              Refacción real: <strong class="text-slate-100">{{ formatMxn(kpis.real_part_cost_sum) }}</strong>
+            </span>
+            <span>
+              Ventas: <strong class="text-slate-100">{{ formatMxn(kpis.real_revenue_sum) }}</strong>
+            </span>
+            <span>
+              Utilidad real:
+              <strong :class="kpis.real_net_profit_sum >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                {{ formatMxn(kpis.real_net_profit_sum) }} ({{ kpis.real_margin_pct }}%)
+              </strong>
+            </span>
           </div>
         </div>
       </header>
@@ -544,6 +648,9 @@ onMounted(fetchEvaluations);
                     <template v-if="currentResult.purchase_status === 'comprado' && currentResult.paid_price !== null">
                       · {{ formatMxn(currentResult.paid_price) }}
                     </template>
+                    <template v-else-if="currentResult.purchase_status === 'vendido' && currentResult.sold_price !== null">
+                      · {{ formatMxn(currentResult.sold_price) }}
+                    </template>
                   </span>
                 </div>
                 <h3 class="text-xl font-bold mt-0.5">{{ currentResult.verdict }}</h3>
@@ -597,7 +704,7 @@ onMounted(fetchEvaluations);
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2.5 text-xs">
+            <div class="bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2.5 text-xs space-y-2.5">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="text-slate-400 mr-1">Seguimiento:</span>
                 <button
@@ -616,7 +723,7 @@ onMounted(fetchEvaluations);
                 <button
                   type="button"
                   :disabled="updatingStatusId === currentResult.id"
-                  @click="updatePurchaseStatus(currentResult, 'comprado', paidPriceDraft)"
+                  @click="updatePurchaseStatus(currentResult, 'comprado', paidPriceDraft, actualPartCostDraft, soldPriceDraft)"
                   class="px-2.5 py-1 rounded-md border transition cursor-pointer"
                   :class="
                     currentResult.purchase_status === 'comprado'
@@ -625,6 +732,19 @@ onMounted(fetchEvaluations);
                   "
                 >
                   Comprado
+                </button>
+                <button
+                  type="button"
+                  :disabled="updatingStatusId === currentResult.id"
+                  @click="updatePurchaseStatus(currentResult, 'vendido', paidPriceDraft, actualPartCostDraft, soldPriceDraft)"
+                  class="px-2.5 py-1 rounded-md border transition cursor-pointer"
+                  :class="
+                    currentResult.purchase_status === 'vendido'
+                      ? 'bg-sky-500/20 border-sky-400/50 text-sky-200 font-medium'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                  "
+                >
+                  Vendido
                 </button>
                 <button
                   type="button"
@@ -641,22 +761,50 @@ onMounted(fetchEvaluations);
                 </button>
               </div>
 
-              <div v-if="currentResult.purchase_status === 'comprado'" class="flex items-center gap-1.5">
-                <span class="text-slate-400">Pagado MXN:</span>
-                <input
-                  v-model="paidPriceDraft"
-                  type="number"
-                  min="0"
-                  step="any"
-                  class="w-24 rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-emerald-300"
-                />
+              <div
+                v-if="currentResult.purchase_status === 'comprado' || currentResult.purchase_status === 'vendido'"
+                class="flex flex-wrap items-center gap-2.5 pt-1 border-t border-slate-800/70"
+              >
+                <label class="flex items-center gap-1.5">
+                  <span class="text-slate-400">Pagado MXN:</span>
+                  <input
+                    v-model="paidPriceDraft"
+                    type="number"
+                    min="0"
+                    step="any"
+                    class="w-24 rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-emerald-300"
+                  />
+                </label>
+
+                <label class="flex items-center gap-1.5">
+                  <span class="text-slate-400">Refacción real MXN:</span>
+                  <input
+                    v-model="actualPartCostDraft"
+                    type="number"
+                    min="0"
+                    step="any"
+                    class="w-24 rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-amber-200"
+                  />
+                </label>
+
+                <label v-if="currentResult.purchase_status === 'vendido'" class="flex items-center gap-1.5">
+                  <span class="text-slate-400">Venta MXN:</span>
+                  <input
+                    v-model="soldPriceDraft"
+                    type="number"
+                    min="0"
+                    step="any"
+                    class="w-24 rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-sky-300"
+                  />
+                </label>
+
                 <button
                   type="button"
                   :disabled="updatingStatusId === currentResult.id"
-                  @click="savePaidPrice"
-                  class="px-2 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 transition cursor-pointer"
+                  @click="saveFinancials"
+                  class="px-2.5 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 transition cursor-pointer"
                 >
-                  Guardar
+                  Guardar montos
                 </button>
               </div>
             </div>
@@ -724,6 +872,7 @@ onMounted(fetchEvaluations);
               <option value="TODOS">Todos los estados</option>
               <option value="pendiente">Pendiente</option>
               <option value="comprado">Comprado</option>
+              <option value="vendido">Vendido</option>
               <option value="cerrado">Cerrado</option>
             </select>
             <select
@@ -791,6 +940,9 @@ onMounted(fetchEvaluations);
                         <template v-if="item.purchase_status === 'comprado' && item.paid_price !== null">
                           {{ formatMxn(item.paid_price) }}
                         </template>
+                        <template v-else-if="item.purchase_status === 'vendido' && item.sold_price !== null">
+                          {{ formatMxn(item.sold_price) }}
+                        </template>
                       </span>
                     </div>
                     <span class="block text-xs text-slate-400 truncate max-w-md">{{ item.damage_description }}</span>
@@ -822,6 +974,7 @@ onMounted(fetchEvaluations);
                       >
                         <option value="pendiente" class="bg-slate-900 text-amber-200">Pendiente</option>
                         <option value="comprado" class="bg-slate-900 text-emerald-200">Comprado</option>
+                        <option value="vendido" class="bg-slate-900 text-sky-200">Vendido</option>
                         <option value="cerrado" class="bg-slate-900 text-slate-200">Cerrado</option>
                       </select>
                       <button

@@ -22,10 +22,17 @@ class Evaluation extends Model
         'projected_margin_pct',
         'verdict',
         'risk_level',
+        'purchase_status',
+        'paid_price',
+        'actual_part_cost',
+        'sold_price',
         'agent_analysis',
     ];
 
     protected $casts = [
         'agent_analysis' => 'array',
+        'paid_price' => 'decimal:2',
+        'actual_part_cost' => 'decimal:2',
+        'sold_price' => 'decimal:2',
     ];
 }
