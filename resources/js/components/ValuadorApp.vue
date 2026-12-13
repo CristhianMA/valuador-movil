@@ -21,6 +21,7 @@ const currentResult = ref(null);
 const loading = ref(false);
 const deletingId = ref(null);
 const copiedId = ref(null);
+const exportingCsv = ref(false);
 const errorMsg = ref('');
 
 const searchQuery = ref('');
@@ -149,6 +150,24 @@ const resetFilters = () => {
   searchQuery.value = '';
   verdictFilter.value = 'TODOS';
   lockFilter.value = 'TODOS';
+};
+
+const exportCsv = () => {
+  if (exportingCsv.value || !evaluations.value.length) return;
+  exportingCsv.value = true;
+
+  const params = new URLSearchParams();
+  if (searchQuery.value.trim() !== '') params.set('search', searchQuery.value.trim());
+  if (verdictFilter.value !== 'TODOS') params.set('verdict', verdictFilter.value);
+  if (lockFilter.value !== 'TODOS') params.set('lock_status', lockFilter.value);
+
+  const queryString = params.toString();
+  const url = queryString ? `/api/evaluations/export?${queryString}` : '/api/evaluations/export';
+  window.location.assign(url);
+
+  setTimeout(() => {
+    exportingCsv.value = false;
+  }, 1200);
 };
 
 const selectEvaluation = (item) => {
@@ -467,14 +486,25 @@ onMounted(fetchEvaluations);
                   ({{ filteredEvaluations.length }} de {{ evaluations.length }})
                 </span>
               </h2>
-              <button
-                v-if="hasActiveFilters"
-                type="button"
-                @click="resetFilters"
-                class="text-xs text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
-              >
-                Limpiar filtros
-              </button>
+              <div class="flex items-center gap-3">
+                <button
+                  v-if="hasActiveFilters"
+                  type="button"
+                  @click="resetFilters"
+                  class="text-xs text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
+                >
+                  Limpiar filtros
+                </button>
+                <button
+                  type="button"
+                  @click="exportCsv"
+                  :disabled="exportingCsv || !evaluations.length"
+                  class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 disabled:opacity-40 transition cursor-pointer"
+                  title="Descargar historial filtrado en CSV"
+                >
+                  {{ exportingCsv ? 'Descargando...' : 'Exportar CSV' }}
+                </button>
+              </div>
             </div>
 
             <div class="flex flex-col sm:flex-row gap-2">

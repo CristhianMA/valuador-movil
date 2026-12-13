@@ -7,6 +7,7 @@ use App\Services\MarketLookupService;
 use App\Services\ProfitCalculatorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class EvaluationController extends Controller
 {
@@ -20,6 +21,102 @@ class EvaluationController extends Controller
                 'avg_margin_pct' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->avg('projected_margin_pct'), 1),
                 'potential_profit_sum' => round((float) Evaluation::where('verdict', '!=', 'DESCARTAR')->sum('projected_net_profit'), 2),
             ],
+        ]);
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        $query = Evaluation::query()->latest();
+
+        $verdict = strtoupper((string) $request->query('verdict', 'TODOS'));
+        if ($verdict !== '' && $verdict !== 'TODOS') {
+            if ($verdict === 'VIABLES') {
+                $query->where('verdict', '!=', 'DESCARTAR');
+            } else {
+                $query->where('verdict', $verdict);
+            }
+        }
+
+        $lockStatus = (string) $request->query('lock_status', 'TODOS');
+        if ($lockStatus !== '' && $lockStatus !== 'TODOS') {
+            $query->where('lock_status', $lockStatus);
+        }
+
+        $search = mb_strtolower(trim((string) $request->query('search', '')));
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw('LOWER(brand) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(model) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(COALESCE(storage, "")) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(damage_description) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(verdict) LIKE ?', [$like]);
+            });
+        }
+
+        $rows = $query->take(500)->get();
+        $filename = 'valuador-movil-evaluaciones-' . now()->format('Y-m-d') . '.csv';
+
+        $lockLabels = [
+            'libre' => 'Libre',
+            'operador' => 'Operador',
+            'cuenta_google_icloud' => 'Cuenta Google / iCloud',
+            'reporte_imei' => 'Reporte IMEI',
+        ];
+
+        return response()->streamDownload(function () use ($rows, $lockLabels) {
+            $handle = fopen('php://output', 'w');
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'ID',
+                'Fecha',
+                'Marca',
+                'Modelo',
+                'Almacenamiento',
+                'Estado / Bloqueo',
+                'Precio pedido (MXN)',
+                'Oferta max. (MXN)',
+                'Refaccion est. (MXN)',
+                'Mano de obra / riesgo (MXN)',
+                'Reventa est. (MXN)',
+                'Valor piezas (MXN)',
+                'Utilidad est. (MXN)',
+                'Margen (%)',
+                'Veredicto',
+                'Riesgo',
+                'Dano / Estado fisico',
+            ]);
+
+            foreach ($rows as $item) {
+                $isQuote = (bool) data_get($item->agent_analysis, 'quote_mode', false)
+                    || strtoupper((string) $item->verdict) === 'COTIZAR_OFERTA'
+                    || (float) $item->asking_price === 0.0;
+
+                fputcsv($handle, [
+                    $item->id,
+                    optional($item->created_at)->format('Y-m-d H:i'),
+                    $item->brand,
+                    $item->model,
+                    $item->storage ?: 'N/A',
+                    $lockLabels[$item->lock_status] ?? $item->lock_status,
+                    $isQuote ? 'Cotizar' : number_format((float) $item->asking_price, 2, '.', ''),
+                    number_format((float) $item->max_recommended_offer, 2, '.', ''),
+                    number_format((float) $item->estimated_part_cost, 2, '.', ''),
+                    number_format((float) $item->estimated_labor_risk, 2, '.', ''),
+                    number_format((float) $item->estimated_resale_price, 2, '.', ''),
+                    number_format((float) $item->estimated_parts_value, 2, '.', ''),
+                    number_format((float) $item->projected_net_profit, 2, '.', ''),
+                    number_format((float) $item->projected_margin_pct, 1, '.', ''),
+                    $item->verdict,
+                    $item->risk_level,
+                    $item->damage_description,
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
     }
 
