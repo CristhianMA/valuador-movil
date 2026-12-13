@@ -30,6 +30,11 @@ const formatMxn = (val) =>
     maximumFractionDigits: 0,
   }).format(Number(val || 0));
 
+const isQuoteItem = (item) =>
+  Boolean(item?.agent_analysis?.quote_mode) ||
+  String(item?.verdict || '').toUpperCase() === 'COTIZAR_OFERTA' ||
+  Number(item?.asking_price || 0) === 0;
+
 const lockBadge = (lockStatus) => {
   switch (String(lockStatus || 'libre')) {
     case 'operador':
@@ -57,6 +62,9 @@ const lockBadge = (lockStatus) => {
 
 const verdictBadgeClass = (verdict) => {
   const v = String(verdict || '').toUpperCase();
+  if (v.includes('COTIZAR')) {
+    return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+  }
   if (v.includes('VIABLE') || v.includes('COMPRAR')) {
     return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
   }
@@ -73,8 +81,12 @@ const selectEvaluation = (item) => {
 const buildVendorMessage = (item) => {
   const device = `${item.brand} ${item.model}`.trim();
   const offer = `${formatMxn(item.max_recommended_offer)} MXN`;
+  const opening = Number(item.agent_analysis?.opening_offer || 0);
   const status = String(item.lock_status || 'libre');
 
+  if (isQuoteItem(item) && opening > 0 && opening < Number(item.max_recommended_offer)) {
+    return `Hola, ¿qué tal? Por el ${device} con ese detalle te puedo ofrecer ${formatMxn(opening)} MXN (tope ${offer} según estado físico). ¿Te late?`;
+  }
   if (status === 'cuenta_google_icloud' || status === 'reporte_imei') {
     return `Hola, ¿qué tal? Por el ${device} tal como está (con detalle de ${lockBadge(status).label.toLowerCase()}) te puedo ofrecer hasta ${offer} para piezas. ¿Te animas?`;
   }
@@ -117,6 +129,7 @@ const submitEvaluation = async () => {
   errorMsg.value = '';
   loading.value = true;
   try {
+    const hasAskingPrice = form.asking_price !== '' && form.asking_price !== null;
     const res = await fetch('/api/evaluations', {
       method: 'POST',
       headers: {
@@ -125,7 +138,7 @@ const submitEvaluation = async () => {
       },
       body: JSON.stringify({
         ...form,
-        asking_price: Number(form.asking_price),
+        asking_price: hasAskingPrice ? Number(form.asking_price) : null,
       }),
     });
     const data = await res.json();
@@ -234,14 +247,16 @@ onMounted(fetchEvaluations);
           </div>
 
           <div>
-            <label class="block text-xs text-slate-400 mb-1">Precio pedido (MXN)</label>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-xs text-slate-400">Precio pedido (MXN)</label>
+              <span class="text-[11px] text-indigo-300">Opcional · Déjalo vacío si piden oferta</span>
+            </div>
             <input
               v-model="form.asking_price"
               type="number"
               min="0"
               step="any"
-              required
-              placeholder="1500"
+              placeholder="Vacío = calcular cuánto ofrecer"
               class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
             />
           </div>
@@ -264,7 +279,7 @@ onMounted(fetchEvaluations);
             :disabled="loading"
             class="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 py-2.5 font-medium text-sm transition cursor-pointer"
           >
-            {{ loading ? 'Evaluando...' : 'Calcular viabilidad' }}
+            {{ loading ? 'Evaluando...' : form.asking_price === '' ? 'Calcular oferta sugerida' : 'Calcular viabilidad' }}
           </button>
         </form>
 
@@ -274,7 +289,8 @@ onMounted(fetchEvaluations);
               <div>
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-xs uppercase tracking-wider text-slate-400">
-                    {{ currentResult.brand }} {{ currentResult.model }} · Pedido {{ formatMxn(currentResult.asking_price) }}
+                    {{ currentResult.brand }} {{ currentResult.model }} ·
+                    {{ isQuoteItem(currentResult) ? 'Sin precio pedido' : `Pedido ${formatMxn(currentResult.asking_price)}` }}
                   </span>
                   <span
                     class="px-2 py-0.5 rounded-full text-[11px] font-medium border"
@@ -379,7 +395,9 @@ onMounted(fetchEvaluations);
                       </div>
                       <span class="block text-xs text-slate-400 truncate max-w-[220px]">{{ item.damage_description }}</span>
                     </td>
-                    <td class="py-2.5 px-3">{{ formatMxn(item.asking_price) }}</td>
+                    <td class="py-2.5 px-3 text-slate-300">
+                      {{ isQuoteItem(item) ? 'Cotizar' : formatMxn(item.asking_price) }}
+                    </td>
                     <td class="py-2.5 px-3 text-emerald-400 font-medium">{{ formatMxn(item.max_recommended_offer) }}</td>
                     <td class="py-2.5 px-3">
                       <span
