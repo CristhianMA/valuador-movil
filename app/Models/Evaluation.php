@@ -26,11 +26,14 @@ class Evaluation extends Model
         'paid_price',
         'actual_part_cost',
         'sold_price',
+        'reception_checklist',
+        'reception_notes',
         'agent_analysis',
     ];
 
     protected $casts = [
         'agent_analysis' => 'array',
+        'reception_checklist' => 'array',
         'paid_price' => 'decimal:2',
         'actual_part_cost' => 'decimal:2',
         'sold_price' => 'decimal:2',

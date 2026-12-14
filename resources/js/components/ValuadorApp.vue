@@ -27,6 +27,8 @@ const currentResult = ref(null);
 const loading = ref(false);
 const deletingId = ref(null);
 const updatingStatusId = ref(null);
+const savingReceptionId = ref(null);
+const receptionSavedId = ref(null);
 const copiedId = ref(null);
 const exportingCsv = ref(false);
 const errorMsg = ref('');
@@ -34,6 +36,24 @@ const errorMsg = ref('');
 const paidPriceDraft = ref('');
 const actualPartCostDraft = ref('');
 const soldPriceDraft = ref('');
+
+const receptionDraft = reactive({
+  imei_clean: false,
+  no_account_lock: false,
+  powers_and_charges: false,
+  touch_cameras_ok: false,
+  frame_screws_ok: false,
+  notes: '',
+});
+
+const receptionItems = [
+  { key: 'imei_clean', label: 'IMEI limpio (*#06#)' },
+  { key: 'no_account_lock', label: 'Sin cuenta Google / iCloud' },
+  { key: 'powers_and_charges', label: 'Enciende / carga / vibra' },
+  { key: 'touch_cameras_ok', label: 'Táctil, cámaras y audio OK' },
+  { key: 'frame_screws_ok', label: 'Marco, bandeja SIM y tornillos' },
+];
+
 const searchQuery = ref('');
 const verdictFilter = ref('TODOS');
 const lockFilter = ref('TODOS');
@@ -72,6 +92,21 @@ const syncFinancialDrafts = (item) => {
   } else {
     soldPriceDraft.value = String(Number(item.estimated_resale_price || 0));
   }
+};
+
+const syncReceptionDraft = (item) => {
+  const saved = item?.reception_checklist || {};
+  receptionDraft.imei_clean = Boolean(saved.imei_clean);
+  receptionDraft.no_account_lock = Boolean(saved.no_account_lock);
+  receptionDraft.powers_and_charges = Boolean(saved.powers_and_charges);
+  receptionDraft.touch_cameras_ok = Boolean(saved.touch_cameras_ok);
+  receptionDraft.frame_screws_ok = Boolean(saved.frame_screws_ok);
+  receptionDraft.notes = item?.reception_notes || '';
+};
+
+const receptionCheckedCount = (item) => {
+  const saved = item?.reception_checklist || {};
+  return receptionItems.filter((opt) => Boolean(saved[opt.key])).length;
 };
 
 const isQuoteItem = (item) =>
@@ -214,6 +249,7 @@ const filteredEvaluations = computed(() => {
       item.model,
       item.storage,
       item.damage_description,
+      item.reception_notes,
       item.verdict,
       item.purchase_status,
     ]
@@ -262,6 +298,7 @@ const exportCsv = () => {
 const selectEvaluation = (item) => {
   currentResult.value = item;
   syncFinancialDrafts(item);
+  syncReceptionDraft(item);
 };
 
 const loadIntoForm = (item) => {
@@ -276,7 +313,13 @@ const loadIntoForm = (item) => {
   formRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 
-const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null, customPartCost = null, customSoldPrice = null) => {
+const updatePurchaseStatus = async (
+  item,
+  newStatus,
+  customPaidPrice = null,
+  customPartCost = null,
+  customSoldPrice = null
+) => {
   if (!item?.id || updatingStatusId.value) return;
   errorMsg.value = '';
   updatingStatusId.value = item.id;
@@ -366,6 +409,7 @@ const updatePurchaseStatus = async (item, newStatus, customPaidPrice = null, cus
       if (currentResult.value?.id === updatedItem.id) {
         currentResult.value = updatedItem;
         syncFinancialDrafts(updatedItem);
+        syncReceptionDraft(updatedItem);
       }
     }
 
@@ -390,6 +434,55 @@ const saveFinancials = async () => {
     actualPartCostDraft.value,
     soldPriceDraft.value
   );
+};
+
+const saveReception = async () => {
+  if (!currentResult.value?.id || savingReceptionId.value) return;
+  errorMsg.value = '';
+  savingReceptionId.value = currentResult.value.id;
+
+  try {
+    const res = await fetch(`/api/evaluations/${currentResult.value.id}/reception`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        reception_checklist: {
+          imei_clean: receptionDraft.imei_clean,
+          no_account_lock: receptionDraft.no_account_lock,
+          powers_and_charges: receptionDraft.powers_and_charges,
+          touch_cameras_ok: receptionDraft.touch_cameras_ok,
+          frame_screws_ok: receptionDraft.frame_screws_ok,
+        },
+        reception_notes: receptionDraft.notes,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errorMsg.value = data.message || `Error ${res.status} al guardar checklist.`;
+      return;
+    }
+
+    if (data.evaluation) {
+      const updated = { ...data.evaluation };
+      evaluations.value = evaluations.value.map((e) =>
+        e.id === updated.id ? updated : e
+      );
+      currentResult.value = updated;
+      syncReceptionDraft(updated);
+      receptionSavedId.value = updated.id;
+      setTimeout(() => {
+        if (receptionSavedId.value === updated.id) receptionSavedId.value = null;
+      }, 1800);
+    }
+  } catch {
+    errorMsg.value = 'Error de red al guardar checklist de recepción.';
+  } finally {
+    savingReceptionId.value = null;
+  }
 };
 
 const buildVendorMessage = (item) => {
@@ -437,6 +530,7 @@ const fetchEvaluations = async () => {
       currentResult.value = evaluations.value[0];
     }
     syncFinancialDrafts(currentResult.value);
+    syncReceptionDraft(currentResult.value);
   }
 };
 
@@ -463,6 +557,7 @@ const submitEvaluation = async () => {
     }
     currentResult.value = data;
     syncFinancialDrafts(data);
+    syncReceptionDraft(data);
     await fetchEvaluations();
   } catch {
     errorMsg.value = 'No se pudo conectar con la API.';
@@ -809,6 +904,47 @@ onMounted(fetchEvaluations);
               </div>
             </div>
 
+            <div class="bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2.5 text-xs space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="font-medium text-slate-300">Checklist de recepción e IMEI</span>
+                <span class="text-[11px] text-slate-400">
+                  {{ receptionItems.filter((opt) => receptionDraft[opt.key]).length }}/{{ receptionItems.length }} verificados
+                </span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <label
+                  v-for="opt in receptionItems"
+                  :key="opt.key"
+                  class="flex items-center gap-2 rounded-md bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 cursor-pointer hover:border-slate-700"
+                >
+                  <input
+                    v-model="receptionDraft[opt.key]"
+                    type="checkbox"
+                    class="rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-0"
+                  />
+                  <span class="text-slate-200">{{ opt.label }}</span>
+                </label>
+              </div>
+
+              <div class="flex flex-col sm:flex-row gap-2 pt-0.5">
+                <input
+                  v-model="receptionDraft.notes"
+                  type="text"
+                  placeholder="Notas de entrega (ej. Metro Allende, sin bandeja SIM, incluye caja...)"
+                  class="flex-1 rounded-md bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500"
+                />
+                <button
+                  type="button"
+                  :disabled="savingReceptionId === currentResult.id"
+                  @click="saveReception"
+                  class="px-3 py-1.5 rounded-md bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 font-medium transition cursor-pointer whitespace-nowrap"
+                >
+                  {{ receptionSavedId === currentResult.id ? 'Guardado' : 'Guardar checklist' }}
+                </button>
+              </div>
+            </div>
+
             <div class="text-sm space-y-1.5 text-slate-300">
               <p><strong class="text-slate-100">Resumen:</strong> {{ currentResult.agent_analysis?.executive_summary }}</p>
               <p><strong class="text-slate-100">Negociación:</strong> {{ currentResult.agent_analysis?.negotiation_tip }}</p>
@@ -862,7 +998,7 @@ onMounted(fetchEvaluations);
             <input
               v-model="searchQuery"
               type="text"
-              placeholder="Buscar marca, modelo o daño (ej. A56, G71, display)..."
+              placeholder="Buscar marca, modelo, daño o nota (ej. A56, G71, display, Allende)..."
               class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs placeholder:text-slate-500"
             />
             <select
@@ -944,8 +1080,17 @@ onMounted(fetchEvaluations);
                           {{ formatMxn(item.sold_price) }}
                         </template>
                       </span>
+                      <span
+                        v-if="receptionCheckedCount(item) > 0"
+                        class="px-1.5 py-0.5 rounded-full text-[10px] font-medium border bg-slate-800 text-slate-300 border-slate-700"
+                        title="Checklist de recepción"
+                      >
+                        Check {{ receptionCheckedCount(item) }}/5
+                      </span>
                     </div>
-                    <span class="block text-xs text-slate-400 truncate max-w-md">{{ item.damage_description }}</span>
+                    <span class="block text-xs text-slate-400 truncate max-w-md">
+                      {{ item.reception_notes || item.damage_description }}
+                    </span>
                   </td>
                   <td class="py-2.5 px-3 text-slate-300 whitespace-nowrap">
                     {{ isQuoteItem(item) ? 'Cotizar' : formatMxn(item.asking_price) }}

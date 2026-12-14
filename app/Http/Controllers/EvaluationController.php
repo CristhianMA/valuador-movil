@@ -260,6 +260,8 @@ class EvaluationController extends Controller
             'paid_price' => null,
             'actual_part_cost' => null,
             'sold_price' => null,
+            'reception_checklist' => null,
+            'reception_notes' => null,
             'agent_analysis' => [
                 'executive_summary' => $summary,
                 'negotiation_tip' => $negotiationTip,
@@ -337,6 +339,41 @@ class EvaluationController extends Controller
         return response()->json([
             'evaluation' => $fresh,
             'kpis' => $this->buildKpis(),
+        ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    }
+
+    public function updateReception(Request $request, Evaluation $evaluation): JsonResponse
+    {
+        $validated = $request->validate([
+            'reception_checklist' => 'nullable|array',
+            'reception_checklist.imei_clean' => 'nullable|boolean',
+            'reception_checklist.no_account_lock' => 'nullable|boolean',
+            'reception_checklist.powers_and_charges' => 'nullable|boolean',
+            'reception_checklist.touch_cameras_ok' => 'nullable|boolean',
+            'reception_checklist.frame_screws_ok' => 'nullable|boolean',
+            'reception_notes' => 'nullable|string|max:1000',
+        ]);
+
+        $incoming = $validated['reception_checklist'] ?? [];
+        $checklist = [
+            'imei_clean' => (bool) ($incoming['imei_clean'] ?? false),
+            'no_account_lock' => (bool) ($incoming['no_account_lock'] ?? false),
+            'powers_and_charges' => (bool) ($incoming['powers_and_charges'] ?? false),
+            'touch_cameras_ok' => (bool) ($incoming['touch_cameras_ok'] ?? false),
+            'frame_screws_ok' => (bool) ($incoming['frame_screws_ok'] ?? false),
+        ];
+
+        $notes = isset($validated['reception_notes']) && trim($validated['reception_notes']) !== ''
+            ? trim($validated['reception_notes'])
+            : null;
+
+        $evaluation->forceFill([
+            'reception_checklist' => $checklist,
+            'reception_notes' => $notes,
+        ])->save();
+
+        return response()->json([
+            'evaluation' => $evaluation->fresh(),
         ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     }
 
