@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\DeviceReference;
 use App\Models\PartPriceCache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -18,6 +19,11 @@ class MarketLookupService
         $damage = $this->cleanSpaces((string) $input['damage_description']);
 
         $this->assertBrandModelMatch($brand, $model);
+
+        $reference = $this->findDeviceReference($brand, $model, $storage);
+        if ($reference) {
+            return $this->formatReferenceRecord($reference, $brand, $model, $storage, $damage);
+        }
 
         $damageSignature = Str::lower(Str::limit($damage, 80, ''));
         $cacheKey = hash('sha256', Str::lower("{$brand}|{$model}|{$storage}|{$damageSignature}"));
@@ -96,6 +102,7 @@ class MarketLookupService
             if ($response && in_array($response->status(), [429, 503], true)) {
                 return [
                     'from_cache' => true,
+                    'source' => 'fallback',
                     'normalized_brand' => $brand,
                     'normalized_model' => $model,
                     'normalized_storage' => $storage,
@@ -136,6 +143,95 @@ class MarketLookupService
         return $this->formatCacheRecord($record, false, $brand, $model, $storage);
     }
 
+    private function findDeviceReference(string $brand, string $model, string $storage): ?DeviceReference
+    {
+        $brandLower = Str::lower($brand);
+        $modelLower = Str::lower($model);
+        $storageLower = Str::lower($storage);
+
+        $baseQuery = DeviceReference::whereRaw('LOWER(brand) = ?', [$brandLower])
+            ->whereRaw('LOWER(model) = ?', [$modelLower]);
+
+        if ($storageLower !== '') {
+            $exactStorage = (clone $baseQuery)
+                ->whereRaw('LOWER(COALESCE(storage, "")) = ?', [$storageLower])
+                ->first();
+
+            if ($exactStorage) {
+                return $exactStorage;
+            }
+        }
+
+        return (clone $baseQuery)
+            ->orderByRaw('CASE WHEN storage IS NULL OR storage = "" THEN 0 ELSE 1 END')
+            ->first();
+    }
+
+    private function formatReferenceRecord(
+        DeviceReference $ref,
+        string $brand,
+        string $model,
+        string $storage,
+        string $damage
+    ): array {
+        $dmg = Str::lower($damage);
+
+        $needsDisplay = preg_match('/\b(display|pantalla|tactil|táctil|touch|mancha|linea|línea|verde|negra|sin imagen|rota|estrellada)\b/u', $dmg) === 1;
+        $needsBattery = preg_match('/\b(bateria|batería|pila|inflada|se apaga|carga rapido|carga rápido|duracion|duración)\b/u', $dmg) === 1;
+        $needsBackCover = preg_match('/\b(tapa|carcasa|trasera|golpeada|quebrada|marco)\b/u', $dmg) === 1;
+
+        $displayCost = (float) $ref->display_cost;
+        $batteryCost = (float) $ref->battery_cost;
+        $backCoverCost = (float) $ref->back_cover_cost;
+
+        $partCost = 0.0;
+        if ($needsDisplay) {
+            $partCost += $displayCost;
+        }
+        if ($needsBattery) {
+            $partCost += $batteryCost;
+        }
+        if ($needsBackCover) {
+            $partCost += $backCoverCost;
+        }
+
+        if (!$needsDisplay && !$needsBattery && !$needsBackCover) {
+            $partCost = max($displayCost, $batteryCost, $backCoverCost);
+        }
+
+        $resalePrice = (float) $ref->resale_price;
+        $laborRisk = $partCost > 0
+            ? round(min(1200.0, max(250.0, $partCost * 0.25)), 2)
+            : 250.0;
+
+        $partsValue = (float) $ref->parts_value > 0
+            ? (float) $ref->parts_value
+            : round(max(0.0, $resalePrice * 0.45), 2);
+
+        $cachedParts = PartPriceCache::whereRaw('LOWER(brand) = ?', [Str::lower($brand)])
+            ->whereRaw('LOWER(model) = ?', [Str::lower($model)])
+            ->whereNotNull('salvageable_parts')
+            ->latest('updated_at')
+            ->value('salvageable_parts');
+
+        $salvageableParts = is_array($cachedParts) && count($cachedParts) > 0
+            ? $cachedParts
+            : ['Pantalla / Módulo', 'Batería', 'Cámaras', 'Placa lógica y flexores'];
+
+        return [
+            'from_cache' => true,
+            'source' => 'catalog',
+            'normalized_brand' => $brand,
+            'normalized_model' => $model,
+            'normalized_storage' => $storage ?: (string) ($ref->storage ?? ''),
+            'estimated_part_cost' => round($partCost, 2),
+            'estimated_labor_risk' => $laborRisk,
+            'estimated_resale_clean' => round($resalePrice, 2),
+            'estimated_parts_value' => round($partsValue, 2),
+            'salvageable_parts' => $salvageableParts,
+        ];
+    }
+
     private function assertBrandModelMatch(string $brand, string $model): void
     {
         $rules = [
@@ -174,6 +270,7 @@ class MarketLookupService
     ): array {
         return [
             'from_cache' => $fromCache,
+            'source' => 'gemini_cache',
             'normalized_brand' => $brand,
             'normalized_model' => $model,
             'normalized_storage' => $storage,

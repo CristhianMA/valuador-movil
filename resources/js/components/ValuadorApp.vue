@@ -54,6 +54,23 @@ const receptionItems = [
   { key: 'frame_screws_ok', label: 'Marco, bandeja SIM y tornillos' },
 ];
 
+const deviceReferences = ref([]);
+const savingReference = ref(false);
+const deletingReferenceId = ref(null);
+const referenceSavedMsg = ref('');
+
+const refForm = reactive({
+  brand: '',
+  model: '',
+  storage: '',
+  display_cost: '',
+  battery_cost: '',
+  back_cover_cost: '',
+  resale_price: '',
+  parts_value: '',
+  notes: '',
+});
+
 const searchQuery = ref('');
 const verdictFilter = ref('TODOS');
 const lockFilter = ref('TODOS');
@@ -107,6 +124,105 @@ const syncReceptionDraft = (item) => {
 const receptionCheckedCount = (item) => {
   const saved = item?.reception_checklist || {};
   return receptionItems.filter((opt) => Boolean(saved[opt.key])).length;
+};
+
+const resetRefForm = () => {
+  refForm.brand = '';
+  refForm.model = '';
+  refForm.storage = '';
+  refForm.display_cost = '';
+  refForm.battery_cost = '';
+  refForm.back_cover_cost = '';
+  refForm.resale_price = '';
+  refForm.parts_value = '';
+  refForm.notes = '';
+};
+
+const editReference = (refItem) => {
+  if (!refItem) return;
+  refForm.brand = refItem.brand || '';
+  refForm.model = refItem.model || '';
+  refForm.storage = refItem.storage || '';
+  refForm.display_cost = String(Number(refItem.display_cost || 0));
+  refForm.battery_cost = String(Number(refItem.battery_cost || 0));
+  refForm.back_cover_cost = String(Number(refItem.back_cover_cost || 0));
+  refForm.resale_price = String(Number(refItem.resale_price || 0));
+  refForm.parts_value = String(Number(refItem.parts_value || 0));
+  refForm.notes = refItem.notes || '';
+};
+
+const fetchReferences = async () => {
+  const res = await fetch('/api/device-references');
+  if (res.ok) {
+    const data = await res.json();
+    deviceReferences.value = data.references || [];
+  }
+};
+
+const saveReference = async () => {
+  if (savingReference.value) return;
+  errorMsg.value = '';
+  referenceSavedMsg.value = '';
+  savingReference.value = true;
+
+  try {
+    const res = await fetch('/api/device-references', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        brand: refForm.brand,
+        model: refForm.model,
+        storage: refForm.storage || null,
+        display_cost: Number(refForm.display_cost || 0),
+        battery_cost: Number(refForm.battery_cost || 0),
+        back_cover_cost: Number(refForm.back_cover_cost || 0),
+        resale_price: Number(refForm.resale_price || 0),
+        parts_value: Number(refForm.parts_value || 0),
+        notes: refForm.notes || null,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errorMsg.value = data.message || 'Revisa los campos del catálogo de precios.';
+      return;
+    }
+
+    await fetchReferences();
+    referenceSavedMsg.value = 'Referencia guardada';
+    setTimeout(() => {
+      referenceSavedMsg.value = '';
+    }, 1800);
+  } catch {
+    errorMsg.value = 'Error de red al guardar en el catálogo.';
+  } finally {
+    savingReference.value = false;
+  }
+};
+
+const deleteReference = async (refItem) => {
+  if (!refItem?.id || deletingReferenceId.value) return;
+  errorMsg.value = '';
+  deletingReferenceId.value = refItem.id;
+
+  try {
+    const res = await fetch(`/api/device-references/${refItem.id}`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      errorMsg.value = 'No se pudo eliminar la referencia.';
+      return;
+    }
+    await fetchReferences();
+  } catch {
+    errorMsg.value = 'Error de red al eliminar la referencia.';
+  } finally {
+    deletingReferenceId.value = null;
+  }
 };
 
 const isQuoteItem = (item) =>
@@ -592,7 +708,10 @@ const deleteEvaluation = async (item) => {
   }
 };
 
-onMounted(fetchEvaluations);
+onMounted(() => {
+  fetchEvaluations();
+  fetchReferences();
+});
 </script>
 
 <template>
@@ -1145,6 +1264,121 @@ onMounted(fetchEvaluations);
                 <tr v-if="!filteredEvaluations.length">
                   <td colspan="5" class="py-4 text-center text-slate-500">
                     {{ evaluations.length ? 'Ningún equipo coincide con los filtros actuales.' : 'Aún no hay evaluaciones registradas.' }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-semibold">Catálogo de precios base y refacciones</h2>
+              <p class="text-xs text-slate-400">
+                Si un modelo está registrado aquí, el valuador prioriza tus costos reales de refacción y reventa.
+              </p>
+            </div>
+            <span v-if="referenceSavedMsg" class="text-xs text-emerald-400 font-medium">
+              {{ referenceSavedMsg }}
+            </span>
+          </div>
+
+          <form @submit.prevent="saveReference" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-2 items-end">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Marca</label>
+              <input v-model="refForm.brand" required placeholder="Samsung" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Modelo</label>
+              <input v-model="refForm.model" required placeholder="Galaxy A30" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Capacidad</label>
+              <input v-model="refForm.storage" placeholder="64 GB" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Display MXN</label>
+              <input v-model="refForm.display_cost" type="number" min="0" step="any" placeholder="0" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Batería MXN</label>
+              <input v-model="refForm.battery_cost" type="number" min="0" step="any" placeholder="0" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Tapa MXN</label>
+              <input v-model="refForm.back_cover_cost" type="number" min="0" step="any" placeholder="0" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Reventa MXN</label>
+              <input v-model="refForm.resale_price" type="number" min="0" step="any" required placeholder="1500" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Piezas MXN</label>
+              <input v-model="refForm.parts_value" type="number" min="0" step="any" placeholder="0" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="submit"
+                :disabled="savingReference"
+                class="flex-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 text-xs font-medium transition cursor-pointer"
+              >
+                {{ savingReference ? '...' : 'Guardar' }}
+              </button>
+              <button
+                type="button"
+                @click="resetRefForm"
+                class="rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 transition cursor-pointer"
+                title="Limpiar campos"
+              >
+                Limpiar
+              </button>
+            </div>
+          </form>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 pr-3">Modelo</th>
+                  <th class="py-2 px-2">Display</th>
+                  <th class="py-2 px-2">Batería</th>
+                  <th class="py-2 px-2">Tapa</th>
+                  <th class="py-2 px-2">Reventa</th>
+                  <th class="py-2 px-2">Piezas</th>
+                  <th class="py-2 pl-2 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/70">
+                <tr
+                  v-for="refItem in deviceReferences"
+                  :key="refItem.id"
+                  @click="editReference(refItem)"
+                  class="cursor-pointer hover:bg-slate-800/50 transition"
+                >
+                  <td class="py-2 pr-3 font-medium text-slate-200">
+                    {{ refItem.brand }} {{ refItem.model }}
+                    <span v-if="refItem.storage" class="text-slate-400 font-normal">· {{ refItem.storage }}</span>
+                  </td>
+                  <td class="py-2 px-2 text-slate-300">{{ formatMxn(refItem.display_cost) }}</td>
+                  <td class="py-2 px-2 text-slate-300">{{ formatMxn(refItem.battery_cost) }}</td>
+                  <td class="py-2 px-2 text-slate-300">{{ formatMxn(refItem.back_cover_cost) }}</td>
+                  <td class="py-2 px-2 text-emerald-400 font-medium">{{ formatMxn(refItem.resale_price) }}</td>
+                  <td class="py-2 px-2 text-slate-300">{{ formatMxn(refItem.parts_value) }}</td>
+                  <td class="py-2 pl-2 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      @click.stop="deleteReference(refItem)"
+                      :disabled="deletingReferenceId === refItem.id"
+                      class="px-2 py-1 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 disabled:opacity-40 transition cursor-pointer"
+                    >
+                      {{ deletingReferenceId === refItem.id ? '...' : 'Eliminar' }}
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="!deviceReferences.length">
+                  <td colspan="7" class="py-3 text-center text-slate-500">
+                    Aún no hay modelos guardados en tu catálogo de referencia.
                   </td>
                 </tr>
               </tbody>
